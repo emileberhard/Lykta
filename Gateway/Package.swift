@@ -8,10 +8,10 @@ let package = Package(
     platforms: [.macOS(.v27)],
     dependencies: [
         .package(path: "../Core"),
-        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.105.3"),
-        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.2.0"),
-        .package(url: "https://github.com/apple/swift-asn1.git", exact: "1.7.6"),
-        .package(url: "https://github.com/apple/swift-certificates.git", exact: "1.21.2"),
+        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.1"),
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.3.0"),
+        .package(url: "https://github.com/apple/swift-asn1.git", exact: "1.8.1"),
+        .package(url: "https://github.com/apple/swift-certificates.git", exact: "1.23.0"),
     ],
     targets: [
         .systemLibrary(name: "CSQLite", pkgConfig: "sqlite3", providers: [.apt(["libsqlite3-dev"])]),
