@@ -834,25 +834,21 @@ struct GatewayTests {
     private static let buttonCounter: JSONValue = ["title": "Counter", "layout": layout(counter), "data": ["count": .number(0)]]
     private static let widgetCounter: JSONValue = ["title": "Counter", "layout": ["systemSmall": counter], "data": ["count": .number(0)]]
 
-    @Test func signalWakesBeforeLongTimeoutAndHandlesPriorNotifyAndCancellation() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSignalWakesItsWaitersBeforeTheirTimeout() async throws {
         let signal = Signal()
-        let clock = ContinuousClock()
-        let priorStart = clock.now
-        let alreadySeen = signal.generation
+        let hour = Duration.seconds(3_600)
+        let first = signal.generation
         signal.notify()
-        try await signal.wait(since: alreadySeen, timeout: .seconds(10))
-        #expect(priorStart.duration(to: clock.now) < .seconds(2))
+        try await signal.wait(since: first, timeout: hour)
 
-        let seen = signal.generation
-        let started = clock.now
-        async let waiter: Void = signal.wait(since: seen, timeout: .seconds(10))
+        let second = signal.generation
+        async let waiter: Void = signal.wait(since: second, timeout: hour)
         try await Task.sleep(for: .milliseconds(10))
         signal.notify()
         try await waiter
-        #expect(started.duration(to: clock.now) < .seconds(2))
 
-        let cancelSeen = signal.generation
-        let cancelled = Task { try await signal.wait(since: cancelSeen, timeout: .seconds(10)) }
+        let third = signal.generation
+        let cancelled = Task { try await signal.wait(since: third, timeout: hour) }
         try await Task.sleep(for: .milliseconds(10))
         cancelled.cancel()
         await #expect(throws: CancellationError.self) { try await cancelled.value }
