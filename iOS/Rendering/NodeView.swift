@@ -285,10 +285,11 @@ private struct ConditionalNodeView: View {
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     #if targetEnvironment(macCatalyst)
     private let isFullscreen = false
+    private let isLimitedInWidth = false
     #else
     @Environment(\.isActivityFullscreen) private var isFullscreen
-    #endif
     @Environment(\.isDynamicIslandLimitedInWidth) private var isLimitedInWidth
+    #endif
     @Environment(\.widgetRenderingMode) private var renderingMode
     @Environment(\.showsWidgetContainerBackground) private var showsBackground
 
