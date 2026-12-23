@@ -109,7 +109,9 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   must look exactly like the update that follows: a patch keeps its node's size
   and place, and visible controls, clock-dependent values and anything the
   comparison cannot prove wait for the update. A new layout key or modifier
-  gets its case in that comparison in the same change. Stored content,
+  gets its case in that comparison in the same change, and a new node its
+  measured weight in `drawingCost`: iOS kills the widget extension at 30 MB,
+  and the activity then never appears. Stored content,
   fingerprints, admission and the end push stay unmarked, and marks give way
   to content at the 4 KB limits. The phone predicts nothing and takes an
   unanswered result back within two seconds.

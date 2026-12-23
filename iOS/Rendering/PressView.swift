@@ -8,7 +8,7 @@ private struct PressableRoot: View {
     let activity: UUID?
     let isStale: Bool
     let revision: Int?
-    let card: Color?
+    let card: ColorValue?
     @Environment(\.isLuminanceReduced) private var isDimmed
 
     var body: some View {
@@ -31,9 +31,9 @@ struct LockScreenRoot: View {
     @Environment(\.isActivityFullscreen) private var isFullscreen
 
     var body: some View {
-        let card = isDimmed || isFullscreen || layout.background?.isOpaque != true ? nil : layout.background?.value
+        let card = isDimmed || isFullscreen || layout.background?.isOpaque != true ? nil : layout.background
         PressableRoot(node: layout.lockScreen, activity: activity, isStale: isStale, revision: layout.revision, card: card)
-            .background { card.padding(-300) }
+            .background { card?.value.padding(-300) }
     }
 }
 
@@ -46,7 +46,7 @@ struct ExpandedRoot: View {
 
     var body: some View {
         if !isDimmed {
-            PressableRoot(node: node, activity: activity, isStale: isStale, revision: revision, card: .black)
+            PressableRoot(node: node, activity: activity, isStale: isStale, revision: revision, card: .named(.black))
         }
     }
 }
@@ -67,7 +67,7 @@ private struct PressPlaces: PreferenceKey {
         let node: Node
         let environment: EnvironmentValues
         let anchor: Anchor<CGRect>
-        var behind: [Color] = []
+        var behind: [ColorValue] = []
         var clips: [Clip] = []
     }
 
@@ -89,7 +89,7 @@ private struct PressLayer: View {
     let places: PressPlaces.Value
     let activity: UUID
     let revision: Int?
-    let card: Color
+    let card: ColorValue
 
     var body: some View {
         GeometryReader { proxy in
@@ -112,7 +112,8 @@ private struct PressLayer: View {
         places.patches.compactMap { place in
             place.node.pressed[button].map { pressed in
                 let frame = proxy[place.anchor]
-                return EarlyStyle.Patch(shown: place.node, pressed: pressed, environment: place.environment, behind: place.behind + [card],
+                let covering = place.behind.firstIndex(where: \.isOpaque).map { place.behind[...$0] } ?? place.behind + [card]
+                return EarlyStyle.Patch(shown: place.node, pressed: pressed, environment: place.environment, behind: covering.map(\.value),
                                         clip: clip(of: frame, by: place.clips.map { $0.shape.path(in: proxy[$0.anchor]) }),
                                         frame: frame.offsetBy(dx: -origin.x, dy: -origin.y))
             }
@@ -135,6 +136,8 @@ private struct EarlyStyle: ToggleStyle {
         let behind: [Color]
         let clip: Path?
         let frame: CGRect
+
+        var overflow: Double { max(shown.strokeOverflow, pressed.strokeOverflow) }
     }
 
     private static let expiry = 1.8
@@ -152,10 +155,10 @@ private struct EarlyStyle: ToggleStyle {
             ZStack(alignment: .topLeading) {
                 ForEach(patches.indices, id: \.self) { index in
                     let patch = patches[index]
-                    ForEach(0..<patch.pressed.copies(replacing: patch.shown), id: \.self) { _ in
-                        layer(patch, patch.pressed, isOn: isOn, appears: 0, leaves: Self.expiry)
-                    }
-                    layer(patch, patch.shown, isOn: isOn, appears: Self.expiry, leaves: 0)
+                    let layers = patch.pressed.earlyLayers(replacing: patch.shown)
+                    ForEach(0..<layers.covers, id: \.self) { _ in layer(patch, showing: nil, isOn: isOn, appears: 0, leaves: Self.expiry) }
+                    ForEach(0..<layers.pictures, id: \.self) { _ in layer(patch, showing: patch.pressed, isOn: isOn, appears: 0, leaves: Self.expiry) }
+                    layer(patch, showing: patch.shown, isOn: isOn, appears: Self.expiry, leaves: 0)
                 }
             }
             .allowsHitTesting(false)
@@ -163,24 +166,24 @@ private struct EarlyStyle: ToggleStyle {
         }
     }
 
-    private func layer(_ patch: Patch, _ node: Node, isOn: Bool, appears: Double, leaves: Double) -> some View {
-        drawn(patch, node)
-            .compositingGroup()
-            .opacity(isOn ? 1 : 0)
-            .animation(.linear(duration: 0.01).delay(isOn ? appears : leaves), value: isOn)
-            .offset(x: patch.frame.minX, y: patch.frame.minY)
+    private func layer(_ patch: Patch, showing node: Node?, isOn: Bool, appears: Double, leaves: Double) -> some View {
+        clipped(ZStack {
+            ForEach(patch.behind.indices.reversed(), id: \.self) { patch.behind[$0] }.padding(-patch.overflow)
+            if let node {
+                NodeView(node)
+                    .environment(\.actionTarget, nil)
+                    .environment(\.earlyButtons, [])
+                    .environment(\.self, patch.environment)
+            }
+        }.frame(width: patch.frame.width, height: patch.frame.height), to: patch.clip)
+        .compositingGroup()
+        .opacity(isOn ? 1 : 0)
+        .animation(.linear(duration: 0.01).delay(isOn ? appears : leaves), value: isOn)
+        .offset(x: patch.frame.minX, y: patch.frame.minY)
     }
 
-    @ViewBuilder private func drawn(_ patch: Patch, _ node: Node) -> some View {
-        let view = NodeView(node)
-            .environment(\.actionTarget, nil)
-            .environment(\.earlyButtons, [])
-            .environment(\.self, patch.environment)
-            .frame(width: patch.frame.width, height: patch.frame.height)
-            .background {
-                ZStack { ForEach(patch.behind.indices.reversed(), id: \.self) { patch.behind[$0] } }.padding(-patch.shown.strokeOverflow)
-            }
-        if let clip = patch.clip { view.clipShape(clip) } else { view }
+    @ViewBuilder private func clipped(_ view: some View, to clip: Path?) -> some View {
+        if let clip { view.clipShape(clip) } else { view }
     }
 }
 
@@ -240,8 +243,8 @@ private extension Modifier {
         if case .transition = self { true } else { false }
     }
 
-    var plainBackground: Color? {
-        if case let .background(.color(color)) = self { color.value } else { nil }
+    var plainBackground: ColorValue? {
+        if case let .background(.color(color)) = self { color } else { nil }
     }
 
     var outline: AnyShape? {

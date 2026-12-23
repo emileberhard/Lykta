@@ -245,7 +245,7 @@ struct API: Sendable {
                                                               maximumLiveActivities: maximumLiveActivities, now: now)
                 input = .activity(title: activity.title, layout: try JSONValue(stored: activity.layout), data: try JSONValue(stored: activity.data))
                 presentations = ["lock", "expanded", "compact", "minimal"]
-                warnings = try activity.presses(for: device.layoutVersion, now: now)?.warnings ?? []
+                warnings = try activity.pressWarnings(for: device.layoutVersion, now: now)
             case "widgets":
                 input = try await store.renderWidget(device, name: name, request: try Self.decode(request.body), now: now)
                 presentations = ["small", "medium", "large", "circular", "rectangular", "inline"]
@@ -303,7 +303,7 @@ struct API: Sendable {
             let wait = try Self.wait(request)
             let body = try Self.activityRequest(request.body)
             let (activity, payloadBytes) = try await store.put(device, name: name, request: body, maximumLiveActivities: maximumLiveActivities, now: now)
-            let warnings = body.layout == nil ? [] : try activity.presses(for: device.layoutVersion, now: now)?.warnings ?? []
+            let warnings = body.layout == nil ? [] : try activity.pressWarnings(for: device.layoutVersion, now: now)
             try await waiting(wait, on: store.changes) { try await store.attempted(activity, now: Self.now()) }
             return Self.json(200, ActivityPut(detail: try await store.detail(device, id: activity.id), payloadBytes: payloadBytes, warnings: warnings))
         case ("DELETE", "v1/activities/{name}"):

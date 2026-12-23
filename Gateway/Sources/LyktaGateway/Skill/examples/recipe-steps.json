@@ -61,6 +61,7 @@
                 {"fontDesign": "serif"},
                 {"foreground": "#C8432B"},
                 {"contentTransition": {"numericText": "{{step}}"}},
+                {"lineLimit": 1},
                 {"frame": {"width": 34, "alignment": "leading"}}
               ]
             },

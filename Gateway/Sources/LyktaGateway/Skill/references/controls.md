@@ -84,18 +84,25 @@ be reached. It needs a layout that holds still:
 - Give one line of text a press changes a `frame` with a `width` and
   `lineLimit` 1, and anything else that could change size a `frame` with a
   `width` and `height`. Bars, gauges, shapes and colors keep their place.
-- Set an opaque layout `background`, which covers the old Lock Screen value.
+- Set an opaque layout `background` that presses leave alone. It covers the
+  old Lock Screen value.
 - Keep the same controls. Mark a picked option with colors from the data, as
   [living-room](../examples/living-room.json) does, instead of swapping it
-  with `if`, and use a `toggle`, not two buttons, for on and off.
-- Keep changing values out of large `zstack` and `viewThatFits` nodes, and
-  `offset`, `rotation`, `scale` and `blur` inside a node with a fixed `frame`.
+  with `if`. For on and off, use one button that swaps two opposite values, as
+  below, or a `toggle`, whose own switch answers at the touch while everything
+  else it changes waits.
+- Place controls side by side. A button that a `zstack`, `overlay`, `offset`,
+  `scale` or negative spacing could put under another control waits.
+- Keep changing values out of large `zstack` and `viewThatFits` nodes, use few
+  charts and gauges beside many buttons, and put a `clip` around `shadow`,
+  `offset`, `rotation`, `scale` and `blur`.
 - Show the result in the control's own Dynamic Island region; other regions,
   and results of `now` and `since`, wait for the update.
 
 A value drawn ahead switches without its `contentTransition`. `lykta render`
 and a PUT with a `layout` list in `warnings` the buttons whose results wait
-and what to change. This stepper and its bar answer at the touch:
+and what to change. This stepper, its bar and its mute button, with
+`"muted": false, "audible": true` in the data, answer at the touch:
 
 ```json
 {
@@ -103,7 +110,15 @@ and what to change. This stepper and its bar answer at the touch:
     {"button": "down", "label": {"symbol": "minus"}, "add": {"index": -1}},
     {"text": "{{index}}", "modifiers": [{"lineLimit": 1}, {"frame": {"width": 48}}]},
     {"button": "up", "label": {"symbol": "plus"}, "add": {"index": 1}},
-    {"gauge": "{{index}}", "max": 10, "style": "linearCapacity"}
+    {"gauge": "{{index}}", "max": 10, "style": "linearCapacity"},
+    {
+      "button": "mute", "style": "plain",
+      "set": {"muted": "{{audible}}", "audible": "{{muted}}"},
+      "label": {
+        "if": "{{muted}}", "then": {"symbol": "speaker.slash.fill"}, "else": {"symbol": "speaker.wave.2.fill"},
+        "modifiers": [{"frame": {"width": 44, "height": 40}}]
+      }
+    }
   ]
 }
 ```

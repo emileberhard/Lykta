@@ -514,20 +514,38 @@ The comparison admits only results that cannot look wrong. A patch covers the
 smallest node whose size and place the press keeps; the visible controls never
 change ahead of the update, and results that need the gateway's clock, move
 something or draw outside their frame wait for it. The Lock Screen needs an
-opaque `background` for a patch to cover the old value. The gateway admits each
-result as it would admit the press, and an answer carries at most 16 buttons,
-256 drawn parts and what fits beside the content in both 4 KB limits, cheapest
-first. Unmarked content stays what `Store` keeps, fingerprints and measures, so
+opaque `background` that the press keeps for a patch to cover the old value,
+and a button another control can lie over waits, because its `Toggle` would
+take that control's presses. The gateway admits each result as it would admit
+the press, and an answer carries at most 16 buttons and what fits the drawing
+budget and, beside the content, both 4 KB limits, cheapest first. Unmarked
+content stays what `Store` keeps, fingerprints and measures, so
 a marked and a plain delivery of one revision share a fingerprint, and the end
 push is plain. `warnings` in the answers to renders and to PUTs with a layout
 name what waits and the change that fixes it, because the agent is the only one
 who can.
 
-The mechanism fits four behaviors filmed on iOS 27.3.1:
+Memory sets the drawing budget. iOS kills a widget extension that passes 30 MB,
+and the whole activity then never appears. It draws the Lock Screen and the
+island one after another, and both together peak no higher than one alone, so
+`Presses.maximumCost` holds for each: 560 units of about 0.03 MB for the
+presentation's own drawing and its press results together. Weights come from
+an iPhone 14 Plus: 7 units for a button's result, 4 for a line of text, 12 for
+a gauge and 18 for a chart, times the layers a patch draws. Layouts at the
+budget peaked at 18 to 24 MB there, of which a plain one takes 8 to 10. Before
+this budget twelve small charts with a button each were killed. Measure a node
+again when its view changes.
 
-- iOS dims what a touched control draws to 40 % and brings it back over about
-  350 ms, so a patch with changed text draws up to four copies, which together
-  start at 87 %.
+The mechanism fits five behaviors filmed on iOS 27.3.1:
+
+- iOS starts what a touched control draws at 40 % and brings it to full over
+  about 350 ms. A patch with changed text therefore lays two covers in the
+  colors behind it and up to two copies of the new value, which hide 87 % of
+  the old value at once.
+- A second press before the update switches the toggle back off. The new value
+  therefore exists in both states and leaves 1.8 s after the switch; iOS
+  ignores that delay for a view that only one state contains, and the number
+  then jumped back to its old value between quick presses.
 - A press without an update, because the gateway refused it or could not be
   reached, would keep the new value forever. The old value therefore returns
   over it after 1.8 s, near the 2 s at which iOS cuts an activity's animations.

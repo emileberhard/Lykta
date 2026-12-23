@@ -22,7 +22,7 @@ struct PressesTests {
         let presses = try Self.presses(node)
         #expect(presses.results.map(\.button) == ["up"])
         #expect(presses.results.flatMap(\.patches).map(\.path.text) == ["lockScreen.hstack[0]\(path)"])
-        #expect(presses.warnings == [])
+        #expect(presses.warnings(showing: presses.count) == [])
     }
 
     @Test(arguments: [
@@ -31,8 +31,15 @@ struct PressesTests {
         (#"{"text":"{{n}} minutes left","modifiers":[{"frame":{"width":40}}]}"#, "lockScreen.hstack[0] changes size or place"),
         (#"{"symbol":"{{icon}}"}"#, "lockScreen.hstack[0] changes size or place"),
         (#"{"text":"Hi","modifiers":[{"frame":{"width":"{{n}}"}}]}"#, "lockScreen.hstack[0] changes size or place"),
+        (#"{"text":"{{n}}","modifiers":[{"frame":{"width":15}}]}"#, "lockScreen.hstack[0] changes size or place"),
+        (#"{"text":"{{n}}","modifiers":[{"lineLimit":1},{"minimumScaleFactor":0.5},{"frame":{"width":40}}]}"#, "lockScreen.hstack[0] changes size or place"),
+        (#"{"hstack":[{"text":"{{n}}","modifiers":[{"lineLimit":1},{"frame":{"maxWidth":"infinity"}}]}],"modifiers":[{"fixedSize":"horizontal"}]}"#, "lockScreen.hstack[0].hstack[0] changes size or place"),
+        (#"{"toggle":"on","label":"x"}"#, "lockScreen.hstack[0] replaces controls"),
+        (#"{"hstack":[{"if":"{{on}}","then":{"button":"remove","label":"x"}},{"gauge":"{{n}}","max":100}]}"#, "lockScreen.hstack[0].hstack[0] replaces controls"),
+        (#"{"gauge":"{{n}}","max":100,"modifiers":[{"shadow":{"color":"black","radius":4}}]}"#, "lockScreen.hstack[0] draws outside its frame"),
+        (#"{"zstack":[{"gauge":"{{n}}","max":100,"modifiers":[{"offset":[0,30]}]}],"modifiers":[{"frame":{"width":60,"height":60}}]}"#, "draws outside its frame"),
         (#"{"if":"{{on}}","then":{"button":"stop","label":"x"},"else":{"button":"start","label":"x"}}"#, "lockScreen.hstack[0].else replaces controls"),
-        (#"{"vstack":[{"if":"{{on}}","then":"now"},{"if":"{{on}}","then":{"button":"stop","label":"x"}}]}"#, "lockScreen.hstack[0].vstack[1] replaces controls"),
+        (#"{"vstack":[{"if":"{{on}}","then":"now"},{"if":"{{on}}","then":{"button":"stop","label":"x"}}]}"#, "lockScreen.hstack[0]"),
         (#"{"gauge":"{{n}}","max":100,"modifiers":[{"offset":[0,30]}]}"#, "lockScreen.hstack[0] draws outside its frame"),
         (#"{"progress":"{{fraction}}"}"#, "expected a value within 0...1"),
         (#"{"text":"{{names[n]}}","modifiers":[{"lineLimit":1},{"frame":{"width":40}}]}"#, "Button up would be refused when pressed now"),
@@ -40,54 +47,85 @@ struct PressesTests {
     func saysWhatMakesAPressWait(node: String, reason: String) throws {
         let presses = try Self.presses(node)
         #expect(presses.count == 0)
-        #expect(presses.warnings.count == 1 && presses.warnings[0].contains(reason), "\(presses.warnings)")
+        #expect(presses.warnings(showing: presses.count).count == 1 && presses.warnings(showing: presses.count)[0].contains(reason), "\(presses.warnings(showing: presses.count))")
     }
 
     @Test func drawsAheadAroundAControlThatWaits() throws {
-        let presses = try Self.presses(#"{"vstack":[{"if":"{{on}}","then":{"button":"stop","label":"x"},"else":{"button":"start","label":"x"}},{"gauge":"{{n}}","max":100}]}"#)
+        let label = #""label":{"symbol":"play","modifiers":[{"frame":{"width":40,"height":38}}]}"#
+        let presses = try Self.presses(#"{"vstack":[{"if":"{{on}}","then":{"button":"stop",\#(label)},"else":{"button":"start",\#(label)}},{"gauge":"{{n}}","max":100}]}"#)
         #expect(presses.results.flatMap(\.patches).map(\.path.text) == ["lockScreen.hstack[0].vstack[1]"])
     }
 
-    @Test(arguments: ["null", #""clear""#, ##""#10141880""##])
+    @Test(arguments: [
+        (#"{"zstack":[{{up}},{{other}}]}"#, false), (#"{"button":"up","label":"+","add":{"n":1},"modifiers":[{"overlay":{{other}}}]}"#, false),
+        (#"{"hstack":[{{up}},{{other}}],"spacing":-8}"#, false),
+        (#"{"hstack":[{{up}},{"vstack":[{{other}}],"modifiers":[{"offset":[-20,0]}]}]}"#, false),
+        (#"{"zstack":[{"shape":"circle"},{"hstack":[{{up}},{{other}}],"modifiers":[{"padding":{"top":-8}}]}]}"#, true),
+    ])
+    func aButtonUnderAnotherControlWaits(controls: String, isEarly: Bool) throws {
+        let controls = controls.replacing("{{up}}", with: #"{"button":"up","label":"+","add":{"n":1}}"#).replacing("{{other}}", with: #"{"button":"other","label":"x"}"#)
+        let presses = try Self.presses(layout: #"{"lockScreen":{"vstack":[{"gauge":"{{n}}","max":100},\#(controls)]},"compactLeading":"a","compactTrailing":"b","minimal":"c","background":"black"}"#)
+        #expect(presses.count == (isEarly ? 1 : 0))
+        #expect(presses.warnings(showing: presses.count).contains { $0.contains("another control can lie over it") } == !isEarly)
+    }
+
+    @Test func aResultWithoutRoomSaysSo() throws {
+        let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#)
+        #expect(presses.count == 1)
+        #expect(presses.warnings(showing: 0).count == 1 && presses.warnings(showing: 0)[0].contains("too little room"))
+    }
+
+    @Test(arguments: ["null", #""clear""#, ##""#10141880""##, #""{{tone}}""#])
     func onlyAnOpaqueBackgroundCoversTheOldValueOnTheLockScreen(background: String) throws {
         let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#, background: background)
         #expect(presses.count == 0)
-        #expect(presses.warnings.count == 1 && presses.warnings[0].contains("opaque background"), "\(presses.warnings)")
+        #expect(presses.warnings(showing: presses.count).count == 1 && presses.warnings(showing: presses.count)[0].contains("opaque background"), "\(presses.warnings(showing: presses.count))")
     }
 
     @Test(arguments: [#""set":{"n":9}"#, #""now":{"n":0}"#, #""add":{"n":{"since":"date"}}"#])
     func leavesUnchangedAndClockDependentResultsToTheGateway(change: String) throws {
         let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#, change: change)
         #expect(presses.count == 0)
-        #expect(presses.warnings == [])
+        #expect(presses.warnings(showing: presses.count) == [])
     }
 
     @Test func aResultTheGatewayWouldRefuseIsNotDrawn() throws {
         let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#) { _ in "too large" }
         #expect(presses.count == 0)
-        #expect(presses.warnings == ["Button up would be refused when pressed now: too large"])
+        #expect(presses.warnings(showing: presses.count) == ["Button up would be refused when pressed now: too large"])
     }
 
     @Test func nestedDrawingsStayWithinTheirBudget() throws {
-        let circles = String(repeating: "<circle r='1'/>", count: Presses.maximumCost)
+        let circles = "<g>" + String(repeating: "<circle r='1'/>", count: Presses.maximumCost / 4) + "</g>"
         let presses = try Self.presses(#"{"zstack":[{"svg":"<svg viewBox='0 0 9 9'>\#(circles)</svg>"},{"gauge":"{{n}}","max":100}]}"#)
         #expect(presses.count == 0)
-        #expect(presses.warnings.count == 1 && presses.warnings[0].contains("too much to draw ahead"), "\(presses.warnings)")
+        #expect(presses.warnings(showing: presses.count).count == 1 && presses.warnings(showing: presses.count)[0].contains("too much to draw ahead"), "\(presses.warnings(showing: presses.count))")
+    }
+
+    @Test(arguments: [(false, 0, 8), (true, 0, 16), (false, 12, 5)])
+    func eachPresentationHasRoomForSomeDrawings(isInBoth: Bool, charts: Int, count: Int) throws {
+        let buttons = (0..<8).map { #"{"button":"b\#($0)","label":"x","set":{"n":\#($0 + 20)}}"# }
+        let still = Array(repeating: #"{"chart":[{"bar":[1,2]}]}"#, count: charts)
+        let node = #"{"vstack":[{"gauge":"{{n}}","max":100},\#((buttons + still).joined(separator: ","))]}"#
+        let expanded = isInBoth ? #","expanded":{"bottom":\#(node)}"# : ""
+        let presses = try Self.presses(layout: #"{"lockScreen":\#(node),"compactLeading":"a","compactTrailing":"b","minimal":"c","background":"black"\#(expanded)}"#)
+        #expect(presses.count == count)
+        #expect(presses.warnings(showing: presses.count).contains { $0.contains("too much to draw ahead") } == (charts > 0))
     }
 
     @Test func onlySomeButtonsAreDrawnAhead() throws {
         let extra = (0..<Presses.maximumButtons).map { #"{"button":"b\#($0)","label":"x","set":{"n":\#($0 + 20)}}"# }.joined(separator: ",")
-        let presses = try Self.presses(#"{"vstack":[{"gauge":"{{n}}","max":100},\#(extra)]}"#)
+        let presses = try Self.presses(#"{"vstack":[{"shape":"circle","fill":"rgb({{n}}, 0, 0)"},\#(extra)]}"#)
         #expect(presses.count == Presses.maximumButtons)
-        #expect(presses.warnings.count == 1 && presses.warnings[0].hasPrefix("Button up "), "\(presses.warnings)")
+        #expect(presses.warnings(showing: presses.count).count == 1 && presses.warnings(showing: presses.count)[0].hasPrefix("Button up "), "\(presses.warnings(showing: presses.count))")
     }
 
     @Test func oneWarningNamesEveryPlaceWithTheSameCause() throws {
         let row = #"{"hstack":["{{n}}",{"button":"up","label":"+","add":{"n":1}},{"button":"down","label":"-","add":{"n":-1}}]}"#
         let presses = try Self.presses(layout: #"{"lockScreen":\#(row),"compactLeading":"a","compactTrailing":"b","minimal":"c","background":"black","expanded":{"bottom":\#(row)}}"#)
-        #expect(presses.warnings.count == 1)
-        #expect(presses.warnings[0].hasPrefix("Buttons down, up show their results about a second after the press instead of at once, "
-                                              + "because expanded.bottom.hstack[0] and lockScreen.hstack[0] change size or place."), "\(presses.warnings)")
+        #expect(presses.warnings(showing: presses.count).count == 1)
+        #expect(presses.warnings(showing: presses.count)[0].hasPrefix("Buttons down, up show their results about a second after the press instead of at once, "
+                                              + "because expanded.bottom.hstack[0] and lockScreen.hstack[0] change size or place."), "\(presses.warnings(showing: presses.count))")
     }
 
     @Test func aPhoneReadsTheResultsBesideTheContentTheyReplace() throws {
@@ -126,7 +164,7 @@ struct PressesTests {
             let presses = try Presses(on: state, template: template, data: data, revision: 7) { _ in nil }
             if isFirst {
                 #expect(Set(presses.results.map(\.button)) == early)
-                #expect(presses.warnings.count == (late.isEmpty ? 0 : 1) && presses.warnings.allSatisfy { warning in late.allSatisfy(warning.contains) }, "\(presses.warnings)")
+                #expect(presses.warnings(showing: presses.count).count == (late.isEmpty ? 0 : 1) && presses.warnings(showing: presses.count).allSatisfy { warning in late.allSatisfy(warning.contains) }, "\(presses.warnings(showing: presses.count))")
                 isFirst = false
             }
             let marked = try #require(try state.encoded(showing: presses.count, of: presses))

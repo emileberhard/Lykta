@@ -549,6 +549,8 @@ struct GatewayTests {
         #expect(shown == [early ? ["up", "down"] : [], early ? ["up", "down"] : [], []])
     }
 
+    private struct Warned: Decodable { let warnings: [String]? }
+
     @Test func pressResultsGiveWayToTheContentNearTheLimit() async throws {
         var body = Self.dial
         body = try body.replacing("data", with: ["level": .number(3), "text": ""])
@@ -558,6 +560,8 @@ struct GatewayTests {
         var length = 3_600
         while try await send("PUT", "/v1/activities/dial", body: ["data": ["level": .number(3), "text": .string(Self.noise(length + 10))]]).status == 200 { length += 10 }
         #expect(length > 3_600)
+        let warned: Warned = try await send("PUT", "/v1/activities/dial", body: try body.replacing("data.text", with: .string(Self.noise(length)))).decoded()
+        #expect(warned.warnings?.count == 1 && warned.warnings?.first?.contains("too little room") == true, "\(warned.warnings ?? [])")
         let answer: ActionUpdate = try await act(Action(id: UUID(), target: .activity(started.id), input: .button("up"))).decoded()
         #expect(answer.contentState.layout?.lockScreen.pressedButtons == [])
         #expect(answer.contentState.layout?.revision == nil)
@@ -565,7 +569,6 @@ struct GatewayTests {
     }
 
     @Test func aPutWithALayoutNamesButtonsWhoseResultsWait() async throws {
-        struct Warned: Decodable { let warnings: [String]? }
         let early: Warned = try await send("PUT", "/v1/activities/dial", body: Self.dial).decoded()
         #expect(early.warnings == nil)
         let loose = try Self.dial.replacing("layout.lockScreen.hstack.0", with: "{{level}}")
@@ -997,7 +1000,7 @@ struct GatewayTests {
 
     static let snippetData: JSONValue = [
         "steps": .array([["name": "Build"], ["name": "Test"]]), "items": .array([["name": "Milk", "done": .bool(false)]]), "step": "Mix", "index": .number(1),
-        "progress": .number(0.6), "paused": .bool(true), "pausedAt": .number(1_793_000_000), "start": .number(1_792_999_000), "end": .number(1_793_002_000),
+        "progress": .number(0.6), "paused": .bool(true), "muted": .bool(false), "audible": .bool(true), "pausedAt": .number(1_793_000_000), "start": .number(1_792_999_000), "end": .number(1_793_002_000),
     ]
 
     static func layout(_ lockScreen: JSONValue) -> JSONValue {

@@ -234,7 +234,7 @@ public struct Node: Decodable, Equatable, Sendable {
         return [self] + (branch + Self.overlays(modifiers)).flatMap(\.shown)
     }
 
-    private static func overlays(_ modifiers: [Modifier]) -> [Node] {
+    static func overlays(_ modifiers: [Modifier]) -> [Node] {
         modifiers.compactMap { if case let .overlay(node) = $0 { node } else { nil } }
     }
 

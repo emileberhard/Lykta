@@ -234,7 +234,7 @@ extension Activity {
                      staleDate: staleDate(at: press.arrival), relevanceScore: relevance)
     }
 
-    func presses(for layoutVersion: Version?, now: Int) throws -> Presses? {
+    private func presses(for layoutVersion: Version?, now: Int) throws -> Presses? {
         guard let layoutVersion, layoutVersion >= Presses.since else { return nil }
         return try Presses(on: contentState(), template: JSONValue(stored: layout), data: JSONValue(stored: data), revision: revision) { next in
             if let requirement = next.layout?.requirement, requirement.version > layoutVersion {
@@ -245,14 +245,22 @@ extension Activity {
         }
     }
 
+    func pressWarnings(for layoutVersion: Version?, now: Int) throws -> [String] {
+        guard let presses = try presses(for: layoutVersion, now: now) else { return [] }
+        return presses.warnings(showing: try fitting(presses, now: now)?.count ?? 0)
+    }
+
     private func delivered(for layoutVersion: Version?, now: Int) throws -> (state: LyktaActivity.ContentState, presses: Int) {
+        if let presses = try presses(for: layoutVersion, now: now), let fitting = try fitting(presses, now: now) { return (fitting.state, fitting.count) }
+        return (try contentState().encoded(for: layoutVersion), 0)
+    }
+
+    private func fitting(_ presses: Presses, now: Int) throws -> (state: LyktaActivity.ContentState, count: Int)? {
         let state = try contentState()
-        if let presses = try presses(for: layoutVersion, now: now) {
-            for count in stride(from: presses.count, to: 0, by: -1) {
-                if let marked = try state.encoded(showing: count, of: presses), try admissionBytes(of: marked, now: now).fits { return (marked, count) }
-            }
+        for count in stride(from: presses.count, to: 0, by: -1) {
+            if let marked = try state.encoded(showing: count, of: presses), try admissionBytes(of: marked, now: now).fits { return (marked, count) }
         }
-        return (try state.encoded(for: layoutVersion), 0)
+        return nil
     }
 
     struct PushSize {
