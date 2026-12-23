@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Modifier: Decodable, Sendable {
+public enum Modifier: Decodable, Equatable, Sendable {
     case padding(Insets)
     case frame(Frame)
     case fixedSize(FixedSize)
@@ -43,7 +43,7 @@ public enum Modifier: Decodable, Sendable {
     case accessibilityLabel(String)
     case privacySensitive
 
-    public enum FixedSize: Sendable { case both, horizontal, vertical }
+    public enum FixedSize: Equatable, Sendable { case both, horizontal, vertical }
     public enum Weight: String, Choice { case ultraLight, thin, light, regular, medium, semibold, bold, heavy, black }
     public enum Design: String, Choice { case `default`, serif, rounded, monospaced }
     public enum Width: String, Choice { case compressed, condensed, standard, expanded }
@@ -52,7 +52,7 @@ public enum Modifier: Decodable, Sendable {
     public enum SymbolRendering: String, Choice { case monochrome, hierarchical, palette, multicolor }
     public enum ImageScale: String, Choice { case small, medium, large }
 
-    public enum ContentTransition: Decodable, Sendable {
+    public enum ContentTransition: Decodable, Equatable, Sendable {
         public enum Name: String, Choice { case numericText, opacity, interpolate, identity, symbolReplace }
 
         case named(Name)
@@ -70,7 +70,7 @@ public enum Modifier: Decodable, Sendable {
         }
     }
 
-    public indirect enum Transition: Decodable, Sendable {
+    public indirect enum Transition: Decodable, Equatable, Sendable {
         public enum Name: String, Choice { case opacity, slide, scale, identity }
         public enum Edge: String, Choice { case top, bottom, leading, trailing }
 
@@ -106,7 +106,7 @@ public enum Modifier: Decodable, Sendable {
         }
     }
 
-    public struct Animation: Decodable, Sendable {
+    public struct Animation: Decodable, Equatable, Sendable {
         public enum Curve: String, Choice { case `default`, linear, easeIn, easeOut, easeInOut, spring, bouncy, snappy, smooth }
 
         public let curve: Curve
@@ -125,7 +125,7 @@ public enum Modifier: Decodable, Sendable {
         }
     }
 
-    public enum Font: Decodable, Sendable {
+    public enum Font: Decodable, Equatable, Sendable {
         public enum Style: String, Choice {
             case largeTitle, title, title2, title3, headline, subheadline, body, callout, footnote, caption, caption2
         }
@@ -144,7 +144,7 @@ public enum Modifier: Decodable, Sendable {
         }
     }
 
-    public enum Clip: Decodable, Sendable {
+    public enum Clip: Decodable, Equatable, Sendable {
         case shape(Node.Content.Shape.Kind)
         case cornerRadius(Double)
 
@@ -154,7 +154,7 @@ public enum Modifier: Decodable, Sendable {
         }
     }
 
-    public struct Insets: Decodable, Sendable {
+    public struct Insets: Decodable, Equatable, Sendable {
         public let top, leading, bottom, trailing: Double
 
         public init(from decoder: any Decoder) throws {
@@ -174,7 +174,7 @@ public enum Modifier: Decodable, Sendable {
         }
     }
 
-    public struct Frame: Decodable, Sendable {
+    public struct Frame: Decodable, Equatable, Sendable {
         public let width, height, minWidth, maxWidth, minHeight, maxHeight: Double?
         public let alignment: Node.Content.Alignment
 
@@ -198,7 +198,7 @@ public enum Modifier: Decodable, Sendable {
         }
     }
 
-    public struct Shadow: Decodable, Sendable {
+    public struct Shadow: Decodable, Equatable, Sendable {
         public let color: ColorValue
         public let radius, x, y: Double
 

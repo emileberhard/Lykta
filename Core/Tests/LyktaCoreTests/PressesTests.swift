@@ -1,0 +1,181 @@
+import Foundation
+import Testing
+@testable import LyktaCore
+
+struct PressesTests {
+    @Test(arguments: [
+        (#"{"text":"{{n}}","modifiers":[{"lineLimit":1},{"frame":{"width":40}}]}"#, ""),
+        (#"{"text":"{{small}}","modifiers":[{"monospacedDigit":true}]}"#, ""),
+        (#"{"text":"{{n}} minutes left in this round","modifiers":[{"frame":{"width":80,"height":40}}]}"#, ""),
+        (#"{"gauge":"{{n}}","max":100,"style":"linearCapacity"}"#, ""),
+        (#"{"shape":"circle","fill":"{{tone}}"}"#, ""),
+        (#"{"vstack":["Volume",{"gauge":"{{n}}","max":100}]}"#, ".vstack[1]"),
+        (#"{"zstack":[{"shape":"circle"},{"text":"{{small}}","modifiers":[{"monospacedDigit":true}]}]}"#, ""),
+        (#"{"hstack":["a",{"gauge":"{{n}}","max":100}],"modifiers":[{"opacity":0.5}]}"#, ""),
+        (#"{"hstack":["a",{"gauge":"{{n}}","max":100}],"modifiers":[{"padding":4},{"background":"gray"},{"clip":"capsule"}]}"#, ".hstack[1]"),
+        (#"{"hstack":["a",{"gauge":"{{n}}","max":100}],"modifiers":[{"clip":"capsule"},{"padding":4}]}"#, ""),
+        (#"{"button":"other","label":{"shape":"circle","fill":"{{tone}}"},"style":"plain"}"#, ".label"),
+        (#"{"button":"other","label":{"shape":"circle","fill":"{{tone}}"},"style":"bordered"}"#, ""),
+        (#"{"zstack":[{"gauge":"{{n}}","max":100,"modifiers":[{"offset":[0,30]}]}],"modifiers":[{"frame":{"width":60,"height":60}},{"clip":"circle"}]}"#, ""),
+    ])
+    func drawsAheadTheSmallestNodeThatKeepsItsPlace(node: String, path: String) throws {
+        let presses = try Self.presses(node)
+        #expect(presses.results.map(\.button) == ["up"])
+        #expect(presses.results.flatMap(\.patches).map(\.path.text) == ["lockScreen.hstack[0]\(path)"])
+        #expect(presses.warnings == [])
+    }
+
+    @Test(arguments: [
+        (#""{{n}}""#, "lockScreen.hstack[0] changes size or place"),
+        (#"{"text":"{{n}}","modifiers":[{"monospacedDigit":true}]}"#, "lockScreen.hstack[0] changes size or place"),
+        (#"{"text":"{{n}} minutes left","modifiers":[{"frame":{"width":40}}]}"#, "lockScreen.hstack[0] changes size or place"),
+        (#"{"symbol":"{{icon}}"}"#, "lockScreen.hstack[0] changes size or place"),
+        (#"{"text":"Hi","modifiers":[{"frame":{"width":"{{n}}"}}]}"#, "lockScreen.hstack[0] changes size or place"),
+        (#"{"if":"{{on}}","then":{"button":"stop","label":"x"},"else":{"button":"start","label":"x"}}"#, "lockScreen.hstack[0].else replaces controls"),
+        (#"{"vstack":[{"if":"{{on}}","then":"now"},{"if":"{{on}}","then":{"button":"stop","label":"x"}}]}"#, "lockScreen.hstack[0].vstack[1] replaces controls"),
+        (#"{"gauge":"{{n}}","max":100,"modifiers":[{"offset":[0,30]}]}"#, "lockScreen.hstack[0] draws outside its frame"),
+        (#"{"progress":"{{fraction}}"}"#, "expected a value within 0...1"),
+        (#"{"text":"{{names[n]}}","modifiers":[{"lineLimit":1},{"frame":{"width":40}}]}"#, "Button up would be refused when pressed now"),
+    ])
+    func saysWhatMakesAPressWait(node: String, reason: String) throws {
+        let presses = try Self.presses(node)
+        #expect(presses.count == 0)
+        #expect(presses.warnings.count == 1 && presses.warnings[0].contains(reason), "\(presses.warnings)")
+    }
+
+    @Test func drawsAheadAroundAControlThatWaits() throws {
+        let presses = try Self.presses(#"{"vstack":[{"if":"{{on}}","then":{"button":"stop","label":"x"},"else":{"button":"start","label":"x"}},{"gauge":"{{n}}","max":100}]}"#)
+        #expect(presses.results.flatMap(\.patches).map(\.path.text) == ["lockScreen.hstack[0].vstack[1]"])
+    }
+
+    @Test(arguments: ["null", #""clear""#, ##""#10141880""##])
+    func onlyAnOpaqueBackgroundCoversTheOldValueOnTheLockScreen(background: String) throws {
+        let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#, background: background)
+        #expect(presses.count == 0)
+        #expect(presses.warnings.count == 1 && presses.warnings[0].contains("opaque background"), "\(presses.warnings)")
+    }
+
+    @Test(arguments: [#""set":{"n":9}"#, #""now":{"n":0}"#, #""add":{"n":{"since":"date"}}"#])
+    func leavesUnchangedAndClockDependentResultsToTheGateway(change: String) throws {
+        let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#, change: change)
+        #expect(presses.count == 0)
+        #expect(presses.warnings == [])
+    }
+
+    @Test func aResultTheGatewayWouldRefuseIsNotDrawn() throws {
+        let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#) { _ in "too large" }
+        #expect(presses.count == 0)
+        #expect(presses.warnings == ["Button up would be refused when pressed now: too large"])
+    }
+
+    @Test func nestedDrawingsStayWithinTheirBudget() throws {
+        let circles = String(repeating: "<circle r='1'/>", count: Presses.maximumCost)
+        let presses = try Self.presses(#"{"zstack":[{"svg":"<svg viewBox='0 0 9 9'>\#(circles)</svg>"},{"gauge":"{{n}}","max":100}]}"#)
+        #expect(presses.count == 0)
+        #expect(presses.warnings.count == 1 && presses.warnings[0].contains("too much to draw ahead"), "\(presses.warnings)")
+    }
+
+    @Test func onlySomeButtonsAreDrawnAhead() throws {
+        let extra = (0..<Presses.maximumButtons).map { #"{"button":"b\#($0)","label":"x","set":{"n":\#($0 + 20)}}"# }.joined(separator: ",")
+        let presses = try Self.presses(#"{"vstack":[{"gauge":"{{n}}","max":100},\#(extra)]}"#)
+        #expect(presses.count == Presses.maximumButtons)
+        #expect(presses.warnings.count == 1 && presses.warnings[0].hasPrefix("Button up "), "\(presses.warnings)")
+    }
+
+    @Test func oneWarningNamesEveryPlaceWithTheSameCause() throws {
+        let row = #"{"hstack":["{{n}}",{"button":"up","label":"+","add":{"n":1}},{"button":"down","label":"-","add":{"n":-1}}]}"#
+        let presses = try Self.presses(layout: #"{"lockScreen":\#(row),"compactLeading":"a","compactTrailing":"b","minimal":"c","background":"black","expanded":{"bottom":\#(row)}}"#)
+        #expect(presses.warnings.count == 1)
+        #expect(presses.warnings[0].hasPrefix("Buttons down, up show their results about a second after the press instead of at once, "
+                                              + "because expanded.bottom.hstack[0] and lockScreen.hstack[0] change size or place."), "\(presses.warnings)")
+    }
+
+    @Test func aPhoneReadsTheResultsBesideTheContentTheyReplace() throws {
+        let (state, presses) = try Self.prepared(layout: Self.layout(#"{"text":"{{n}}","modifiers":[{"lineLimit":1},{"frame":{"width":40}}]}"#))
+        let marked = try #require(try state.encoded(showing: presses.count, of: presses))
+        let decoded = try JSONDecoder().decode(LyktaActivity.ContentState.self, from: JSONEncoder().encode(marked))
+        let layout = try #require(decoded.layout)
+        #expect(decoded.fingerprint == state.fingerprint)
+        #expect(layout.revision == 7)
+        #expect(layout.lockScreen.pressedButtons == ["up"])
+        #expect(layout.requirement?.version ?? Layout.version <= Layout.version)
+        let number = try #require(layout.lockScreen.children.first)
+        #expect(number.content == .text("9"))
+        #expect(number.pressed["up"]?.content == .text("10"))
+        #expect(number.pressed["up"]?.modifiers == number.modifiers)
+    }
+
+    @Test(arguments: [#"{"lockScreen":{"text":"a","pressed":{}},"compactLeading":"a","compactTrailing":"b","minimal":"c"}"#,
+                      #"{"lockScreen":"a","compactLeading":"a","compactTrailing":"b","minimal":"c","revision":1}"#])
+    func agentsCannotWriteWhatTheGatewayAdds(layout: String) {
+        #expect(throws: LayoutError.self) { try Layout(json: Array(layout.utf8)) }
+    }
+
+    @Test(arguments: [
+        ("agent-question", [], ["retry", "rollback", "stop"]), ("living-room", ["brighten", "dim", "film", "read"], []), ("movie-night", [], []),
+        ("printer", [], []), ("puppy-potty", [], []), ("recipe-steps", ["back", "next"], ["stop-timer"]),
+    ] as [(String, Set<String>, [String])])
+    func examplesAnswerAtOnceWhereTheyCan(name: String, early: Set<String>, late: [String]) throws {
+        let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Gateway/Sources/LyktaGateway/Skill/examples")
+        guard case let .object(body) = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: folder.appending(path: "\(name).json"))) else { return }
+        let template = try PreparedParts(body["layout"]!, saved: [:], for: .activity).value
+        var waiting = [body["data"]!], seen = Set(waiting), isFirst = true
+        while let data = waiting.popLast(), seen.count < 40 {
+            let filled = try template.filled(with: data, for: .activity)
+            let state = try LyktaActivity.ContentState(title: "Example", layout: filled.json)
+            let presses = try Presses(on: state, template: template, data: data, revision: 7) { _ in nil }
+            if isFirst {
+                #expect(Set(presses.results.map(\.button)) == early)
+                #expect(presses.warnings.count == (late.isEmpty ? 0 : 1) && presses.warnings.allSatisfy { warning in late.allSatisfy(warning.contains) }, "\(presses.warnings)")
+                isFirst = false
+            }
+            let marked = try #require(try state.encoded(showing: presses.count, of: presses))
+            let delivered = try #require(try JSONDecoder().decode(LyktaActivity.ContentState.self, from: JSONEncoder().encode(marked)).layout)
+            guard case var .object(fields) = presses.layout(showing: presses.count) else { return }
+            #expect(fields.removeValue(forKey: "revision") == .number(7))
+            #expect(JSONValue.object(fields).plain == filled.plain)
+            let regions = [delivered.lockScreen, delivered.expanded?.leading, delivered.expanded?.center, delivered.expanded?.trailing, delivered.expanded?.bottom]
+            #expect(regions.reduce(into: Set()) { $0.formUnion($1?.pressedButtons ?? []) } == Set(presses.results.map(\.button)))
+            for effects in state.layout!.buttons.values {
+                let next = try effects.applied(to: data, at: Date(timeIntervalSince1970: 1_793_000_100))
+                if (try? template.filled(with: next, for: .activity)) != nil, seen.insert(next).inserted { waiting.append(next) }
+            }
+        }
+    }
+
+    private static func layout(_ node: String, change: String = #""add":{"n":1,"small":1,"fraction":1},"set":{"on":true,"tone":"red","icon":"moon"}"#, background: String = ##""#101418""##) -> String {
+        #"""
+        {"lockScreen":{"hstack":[\#(node),{"button":"up","label":"+",\#(change)}]},"compactLeading":"a","compactTrailing":"b","minimal":"c"\#(background == "null" ? "" : ",\"background\":\(background)")}
+        """#
+    }
+
+    private static func presses(_ node: String, change: String? = nil, background: String = ##""#101418""##,
+                                refusal: (LyktaActivity.ContentState) -> String? = { _ in nil }) throws -> Presses {
+        try prepared(layout: change.map { layout(node, change: $0, background: background) } ?? layout(node, background: background), refusal: refusal).presses
+    }
+
+    private static func presses(layout: String) throws -> Presses {
+        try prepared(layout: layout).presses
+    }
+
+    private static func prepared(layout: String, refusal: (LyktaActivity.ContentState) -> String? = { _ in nil }) throws
+        -> (state: LyktaActivity.ContentState, presses: Presses) {
+        let data: JSONValue = .object(["n": .number(9), "small": .number(7), "fraction": .number(0.5), "on": .bool(false), "tone": .string("green"),
+                                       "icon": .string("sun.max"), "date": .number(1_793_000_000), "names": .object(["9": .string("Nine")])])
+        let template = try JSONDecoder().decode(JSONValue.self, from: Data(layout.utf8))
+        let state = try LyktaActivity.ContentState(title: "Test", layout: template.filled(with: data, for: .activity).json)
+        return (state, try Presses(on: state, template: template, data: data, revision: 7, refusal: refusal))
+    }
+}
+
+private extension JSONValue {
+    var plain: JSONValue {
+        switch self {
+        case let .array(items): .array(items.map(\.plain))
+        case let .object(fields):
+            fields.count == 1 ? fields["text"] ?? .object(fields.mapValues(\.plain))
+                : fields["pressed"] == nil ? .object(fields.mapValues(\.plain)) : JSONValue.object(fields.filter { $0.key != "pressed" }).plain
+        default: self
+        }
+    }
+}

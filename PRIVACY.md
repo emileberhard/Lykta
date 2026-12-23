@@ -38,6 +38,10 @@ For each Live Activity:
   it can change, kept for one day so your agents can act on the tap and an
   older write can preserve later taps
 
+Each delivery of a Live Activity to your phone also carries what its buttons
+would show if pressed, computed from the same layout and data, so a press
+shows its result at once. The gateway does not store these results.
+
 For each widget, until your agents delete it:
 
 - the name, title, layout and data your agents send

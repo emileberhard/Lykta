@@ -22,8 +22,7 @@ extension View {
         case let .foreground(paints): foregroundStyle(paints[0].style)
         case let .background(paint): background(paint.style)
         case let .tint(paint): tint(paint.style)
-        case let .clip(.cornerRadius(radius)): clipShape(.rect(cornerRadius: radius))
-        case let .clip(.shape(kind)): clipShape(kind.shape(cornerRadius: 0))
+        case let .clip(clip): clipShape(clip.shape)
         case let .shadow(shadow): self.shadow(color: shadow.color.value, radius: shadow.radius, x: shadow.x, y: shadow.y)
         case let .font(font): self.font(font.value)
         case let .fontWeight(weight): fontWeight(weight.value)
@@ -179,6 +178,15 @@ extension Modifier.SymbolRendering {
         case .hierarchical: .hierarchical
         case .palette: .palette
         case .multicolor: .multicolor
+        }
+    }
+}
+
+extension Modifier.Clip {
+    var shape: AnyShape {
+        switch self {
+        case let .cornerRadius(radius): AnyShape(.rect(cornerRadius: radius))
+        case let .shape(kind): kind.shape(cornerRadius: 0)
         }
     }
 }

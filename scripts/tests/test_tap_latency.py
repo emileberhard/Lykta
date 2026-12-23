@@ -17,6 +17,9 @@ class TapLatencyTests(unittest.TestCase):
                   inSync=False, requestMs=100, updateMs=4, dnsMs=0, connectMs=0, tlsMs=0, reusedConnection=True),
             event(4, "00.140", "activity.content", "app", source="tap", fingerprint="one"),
             event(5, "00.700", "activity.put", cursor=40, kept=["volume", "level"]),
+            event(15, "00.900", "activity.action", "app", action="33333333-third", button="input-ps5", processAgeMs=210),
+            event(16, "00.950", "activity.action", action="33333333-third", button="input-ps5", ms=5, seq=42, stamp=1.5, fingerprint="two"),
+            event(17, "00.990", "activity.tapUpdate", "app", action="33333333-third", outcome="superseded", inSync=None),
             event(6, "01.000", "activity.action", "app", action="22222222-second", button="input-mac", processAgeMs=310),
             event(7, "01.100", "activity.action", action="22222222-second", button="input-mac", ms=5, seq=41, stamp=2, fingerprint="two"),
             event(8, "01.120", "activity.tapUpdate", "app", action="22222222-second", outcome="called", to="two", inSync=True),
@@ -29,10 +32,11 @@ class TapLatencyTests(unittest.TestCase):
         ]}
         result = subprocess.run([str(Path(__file__).resolve().parents[1] / "tap-latency")],
                                 input=json.dumps(data), text=True, capture_output=True, check=True).stdout
-        first, second = result.splitlines()[1:3]
+        first, third, second = result.splitlines()[1:4]
         self.assertRegex(first, r"11111111 +volume-up.*tap \+140.*\+620, kept 2")
         self.assertRegex(second, r"22222222 +input-mac.*push \+450.*10/100/900")
-        self.assertIn("taps 2 · shown by tap 1 · called but shown only by a push 1", result)
+        self.assertRegex(third, r"33333333 +input-ps5.*superseded.* — +— ")
+        self.assertIn("taps 3 · shown by tap 1 · called but shown only by a push 1", result)
         self.assertIn("priority-10 updates never reported 1", result)
         self.assertIn("priority-10 pushes for content a tap had already shown 1", result)
         self.assertIn("seq 11", result)

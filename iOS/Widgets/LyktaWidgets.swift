@@ -20,19 +20,19 @@ struct LyktaLiveActivity: Widget {
             let activity = context.attributes.id
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Root(node: layout?.expanded?.leading, target: .activity(activity), isStale: isStale).dynamicIsland(verticalPlacement: .belowIfTooWide)
+                    ExpandedRoot(node: layout?.expanded?.leading, activity: activity, isStale: isStale, revision: layout?.revision).dynamicIsland(verticalPlacement: .belowIfTooWide)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Root(node: layout?.expanded?.trailing, target: .activity(activity), isStale: isStale).dynamicIsland(verticalPlacement: .belowIfTooWide)
+                    ExpandedRoot(node: layout?.expanded?.trailing, activity: activity, isStale: isStale, revision: layout?.revision).dynamicIsland(verticalPlacement: .belowIfTooWide)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Root(node: layout?.expanded?.center, target: .activity(activity), isStale: isStale)
+                    ExpandedRoot(node: layout?.expanded?.center, activity: activity, isStale: isStale, revision: layout?.revision)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     if layout == nil {
                         Fallback(title: context.state.title)
                     } else {
-                        Root(node: layout?.expanded?.bottom, target: .activity(activity), isStale: isStale)
+                        ExpandedRoot(node: layout?.expanded?.bottom, activity: activity, isStale: isStale, revision: layout?.revision)
                     }
                 }
             } compactLeading: {

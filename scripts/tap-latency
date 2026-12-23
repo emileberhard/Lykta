@@ -78,7 +78,7 @@ def report(events):
         handled = gateway["detail"] if gateway else {}
         fingerprint = tap.get("to") or (handled.get("fingerprint") if handled.get("stamp") is not None else None)
         observed = push = None
-        if fingerprint:
+        if fingerprint and tap.get("outcome") != "superseded":
             observed = next((row for row in observations[activity] if at(row) >= at(begin) and row["seq"] not in seen_observations
                              and row["detail"].get("fingerprint") == fingerprint), None)
             push = next((row for row in pushes[activity] if row["seq"] not in seen_pushes

@@ -176,6 +176,7 @@ extension Layout {
         "0.17.0": ["notification.avatar.node"],
         "0.19.0": ["notification.link"],
         "0.20.0": ["if.withoutThen"],
+        "0.23.0": ["layout.revision", "node.pressed"],
     ].flatMap { version, features in features.map { ($0, Version(version)!) } })
 }
 
@@ -193,12 +194,12 @@ final class FeatureLog: Sendable {
 
     private let entries = Mutex(Entries())
 
-    static func record(_ feature: String, at path: [any CodingKey]) {
+    static func record(_ feature: String, at path: @autoclosure () -> [any CodingKey]) {
         current?.entries.withLock { entries in
             entries.features.append(feature)
             guard let version = Layout.introduced[feature],
                   version > (entries.requirement?.version ?? Layout.baseline) else { return }
-            entries.requirement = Layout.Requirement(version: version, feature: feature, path: LayoutError.path(path))
+            entries.requirement = Layout.Requirement(version: version, feature: feature, path: LayoutError.path(path()))
         }
     }
 

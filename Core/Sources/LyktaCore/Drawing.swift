@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Drawing: Sendable {
+public struct Drawing: Equatable, Sendable {
     public static let maximumItems = 512
     public static let maximumSegments = 4096
 
@@ -12,6 +12,10 @@ public struct Drawing: Sendable {
         public var x, y, width, height: Double
 
         var isFinite: Bool { [x, y, width, height].allSatisfy(\.isFinite) }
+    }
+
+    public struct Size: Sendable, Equatable {
+        public let width, height: Double
     }
 
     public struct Transform: Sendable, Equatable {
@@ -36,13 +40,13 @@ public struct Drawing: Sendable {
         case close
     }
 
-    public struct Gradient: Sendable {
-        public enum Shape: Sendable {
+    public struct Gradient: Equatable, Sendable {
+        public enum Shape: Equatable, Sendable {
             case linear(from: Point, to: Point)
             case radial(center: Point, radius: Double)
         }
 
-        public struct Stop: Sendable {
+        public struct Stop: Equatable, Sendable {
             public let offset: Double
             public let color: ColorValue
             public let opacity: Double
@@ -53,7 +57,7 @@ public struct Drawing: Sendable {
         public let boundingBox: Rect?
     }
 
-    public enum Paint: Sendable {
+    public enum Paint: Equatable, Sendable {
         case color(ColorValue)
         case foreground
         case gradient(Gradient)
@@ -61,13 +65,13 @@ public struct Drawing: Sendable {
 
     public enum LineJoin: String, Choice { case miter, round, bevel }
 
-    public struct Fill: Sendable {
+    public struct Fill: Equatable, Sendable {
         public let paint: Paint
         public let opacity: Double
         public let evenOdd: Bool
     }
 
-    public struct Stroke: Sendable {
+    public struct Stroke: Equatable, Sendable {
         public let paint: Paint
         public let opacity: Double
         public let width: Double
@@ -78,9 +82,9 @@ public struct Drawing: Sendable {
         public let dashPhase: Double
     }
 
-    public struct Label: Sendable {
+    public struct Label: Equatable, Sendable {
         public enum Anchor: String, Choice { case start, middle, end }
-        public enum Baseline: Sendable { case alphabetic, middle, hanging }
+        public enum Baseline: Equatable, Sendable { case alphabetic, middle, hanging }
 
         public let text: String
         public let position: Point
@@ -91,8 +95,8 @@ public struct Drawing: Sendable {
         public let baseline: Baseline
     }
 
-    public struct Item: Sendable {
-        public enum Shape: Sendable {
+    public struct Item: Equatable, Sendable {
+        public enum Shape: Equatable, Sendable {
             case path([Segment])
             case label(Label)
             case group([Item])
@@ -107,7 +111,7 @@ public struct Drawing: Sendable {
     }
 
     public let viewBox: Rect
-    public let size: (width: Double, height: Double)?
+    public let size: Size?
     public let items: [Item]
     public let title: String?
 }

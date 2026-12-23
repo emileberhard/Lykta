@@ -244,7 +244,7 @@ actor Store {
         var parts: [String: JSONValue] = [:]
         for row in try db.query("SELECT name, node FROM parts WHERE device_id = ? ORDER BY name", device.id) {
             let name = try row.text("name", as: Name.init(rawValue:))
-            parts[name.rawValue] = try decode(row.string("node"))
+            parts[name.rawValue] = try JSONValue(stored: row.string("node"))
         }
         return .object(parts)
     }
@@ -254,7 +254,7 @@ actor Store {
             guard let row = try db.query("DELETE FROM parts WHERE device_id = ? AND name = ? RETURNING node", device.id, name).first else {
                 throw APIError(.notFound, "No saved part has the name \(name).")
             }
-            let node = try decode(row.string("node"))
+            let node = try JSONValue(stored: row.string("node"))
             try record("part.delete", device: device.id, activity: nil,
                        ["name": .string(name.rawValue), "fingerprint": .string(fingerprint(node.json))])
         }
@@ -266,7 +266,7 @@ actor Store {
         if !references.isEmpty {
             let requested = JSONValue.array(references.map { .string($0.rawValue) })
             for row in try db.query("SELECT name, node FROM parts WHERE device_id = ? AND name IN (SELECT value FROM json_each(?))", device.id, Self.text(requested)) {
-                saved[try row.text("name", as: Name.init(rawValue:))] = try decode(row.string("node"))
+                saved[try row.text("name", as: Name.init(rawValue:))] = try JSONValue(stored: row.string("node"))
             }
         }
         do { return try expand(saved) } catch {
@@ -284,19 +284,18 @@ actor Store {
         return result
     }
 
-    func renderActivity(_ device: Device, name: Name, request: ActivityRequest, maximumLiveActivities: Int, now: Int) throws -> RenderInput {
+    func renderActivity(_ device: Device, name: Name, request: ActivityRequest, maximumLiveActivities: Int, now: Int) throws -> Activity {
         do {
             try db.transaction { () throws -> Never in
-                let (activity, _) = try putting(device, name: name, request: request, maximumLiveActivities: maximumLiveActivities, now: now)
-                throw Previewed(input: .activity(title: activity.title, layout: try decode(activity.layout), data: try decode(activity.data)))
+                throw Previewed(activity: try putting(device, name: name, request: request, maximumLiveActivities: maximumLiveActivities, now: now).activity)
             }
         } catch let previewed as Previewed {
-            return previewed.input
+            return previewed.activity
         }
     }
 
     private struct Previewed: Error {
-        let input: RenderInput
+        let activity: Activity
     }
 
     private func putting(_ device: Device, name: Name, request: ActivityRequest, maximumLiveActivities: Int, now: Int) throws -> (activity: Activity, payloadBytes: Int) {
@@ -304,10 +303,10 @@ actor Store {
         if let expected = request.ifRevision, current?.revision != expected {
             throw APIError(.conflict, "The activity is no longer at revision \(expected). Read it again, then send your change.")
         }
-        guard let title = request.title ?? current?.title, let layout = try request.layout ?? current.map({ try decode($0.layout) }) else {
+        guard let title = request.title ?? current?.title, let layout = try request.layout ?? current.map({ try JSONValue(stored: $0.layout) }) else {
             throw APIError(.invalidRequest, "Starting an activity needs a title and a layout.")
         }
-        let currentData = try current.map { try decode($0.data) }
+        let currentData = try current.map { try JSONValue(stored: $0.data) }
         var data = request.data ?? currentData ?? .object([:])
         for (path, offset) in request.now ?? [:] {
             do { data = try data.setting(path, to: .number(Double(now) + offset)) }
@@ -337,7 +336,7 @@ actor Store {
         var stored = state
         if let current {
             id = current.id
-            let changed = try title != current.title || expandedLayout != decode(current.layout) || data != currentData || alert != nil
+            let changed = try title != current.title || expandedLayout != JSONValue(stored: current.layout) || data != currentData || alert != nil
                 || request.staleAfter != nil || relevance != current.relevance || endsAt != current.endsAt
             if changed {
                 let fresh = try state.fingerprint != current.fingerprint()
@@ -431,7 +430,7 @@ actor Store {
     }
 
     private func detail(_ device: Device, of activity: Activity) throws -> ActivityDetail {
-        ActivityDetail(status: try status(of: activity, observations: observations(device, of: [activity])), data: try decode(activity.data))
+        ActivityDetail(status: try status(of: activity, observations: observations(device, of: [activity])), data: try JSONValue(stored: activity.data))
     }
 
     func list(_ device: Device) throws -> [ActivityStatus] {
@@ -725,10 +724,10 @@ actor Store {
         }
     }
 
-    func act(_ device: Device, _ action: Action, arrival: TimeInterval) throws -> ActionUpdate? {
+    func act(_ device: Device, _ action: Action, arrival: TimeInterval) throws -> (activity: Activity, press: Press)? {
         let now = Int(arrival)
         let started = ContinuousClock.now
-        let result: (recorded: Bool, update: ActionUpdate?) = try db.transaction {
+        let result: (recorded: Bool, changed: (activity: Activity, press: Press)?) = try db.transaction {
             guard try db.query("SELECT 1 FROM actions WHERE id = ?", action.id).isEmpty else { return (false, nil) }
             let activityID: UUID
             switch action.target {
@@ -745,7 +744,7 @@ actor Store {
             let previous = try activity.contentState()
             let layout = previous.layout
             var detail: [String: JSONValue] = ["name": .string(activity.name.rawValue), "action": .string(action.id.uuidString)]
-            let data = try decode(activity.data)
+            let data = try JSONValue(stored: activity.data)
             let changed: JSONValue
             switch action.input {
             case let .button(name):
@@ -763,37 +762,37 @@ actor Store {
                 detail["isOn"] = .bool(isOn)
             }
             try db.run("UPDATE activities SET tapped_at = ? WHERE id = ?", now, activity.id)
-            var update: ActionUpdate?
-            var revision = activity.revision
+            var pressed: (activity: Activity, press: Press)?
+            var fingerprint = previous.fingerprint
             if changed != data {
-                let template = try decode(activity.layout)
+                let template = try JSONValue(stored: activity.layout)
                 let filled = try Self.pressing { () throws(LayoutError) in try template.filled(with: changed, for: .activity) }
                 let state = try Self.pressing { () throws(LayoutError) in
                     try LyktaActivity.ContentState(title: activity.title, layout: filled.json)
                 }
                 try Self.admit(state, on: device)
-                let answer = try activity.actionUpdate(from: previous.fingerprint, contentState: state, arrival: arrival, layoutVersion: device.layoutVersion)
+                let press = Press(from: previous.fingerprint, arrival: now, stamp: max(arrival, Double(activity.lastSentAt), activity.answerAt) + 0.001)
                 let applied = Version(leading: device.appVersion).map { $0 >= Self.everyAnswerApplied } ?? false
                 try db.run("""
                     UPDATE activities SET data = ?, content = ?, revision = revision + 1, answer_at = ?, held_until = ?, updated_at = ? WHERE id = ?
-                    """, Self.text(changed), Self.encoded(state), answer.timestamp, applied ? now + Self.tapAnswerHold : 0, now, activity.id)
+                    """, Self.text(changed), Self.encoded(state), press.stamp, applied ? now + Self.tapAnswerHold : 0, now, activity.id)
                 let updated = try self.activity(activity.id)
                 _ = try Self.measure(updated, contentState: state, filled: filled, on: device, now: now)
-                revision = updated.revision
-                update = answer
+                fingerprint = state.fingerprint
+                pressed = (updated, press)
             }
             let sequence = try db.query("SELECT seq FROM actions WHERE id = ?", action.id)[0].integer("seq")
             let elapsed = started.duration(to: .now).components
             detail["seq"] = .number(Double(sequence))
             detail["ms"] = .number(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
-            detail["fingerprint"] = .string(update?.contentState.fingerprint ?? previous.fingerprint)
-            detail["stamp"] = update.map { .number($0.timestamp) } ?? .null
-            detail["revision"] = .number(Double(revision))
+            detail["fingerprint"] = .string(fingerprint)
+            detail["stamp"] = pressed.map { .number($0.press.stamp) } ?? .null
+            detail["revision"] = .number(Double((pressed?.activity ?? activity).revision))
             try record("activity.action", device: device.id, activity: activity.id, detail)
-            return (true, update)
+            return (true, pressed)
         }
         if result.recorded { self.action.notify() }
-        return result.update
+        return result.changed
     }
 
     func actions(_ device: Device, after: Int64, limit: Int) throws -> [ActionRecord] {
@@ -1170,16 +1169,11 @@ actor Store {
     }
 
     private static func measure(_ activity: Activity, contentState: LyktaActivity.ContentState, filled: JSONValue, on device: Device, now: Int) throws -> Int {
-        let (size, stored) = try activity.admissionBytes(contentState: contentState, now: now, layoutVersion: device.layoutVersion)
+        let size = try activity.admissionBytes(of: contentState.encoded(for: device.layoutVersion), now: now)
+        guard !size.fits else { return size.push }
         let limit = maximumPayloadBytes
-        let exceeded = if size > limit {
-            "The push payload would be \(size) bytes; APNs allows \(limit)."
-        } else if stored > limit {
-            "The activity's name and content would be \(stored) bytes; iOS allows \(limit) for a Live Activity."
-        } else {
-            String?.none
-        }
-        guard let exceeded else { return size }
+        let exceeded = size.push > limit ? "The push payload would be \(size.push) bytes; APNs allows \(limit)."
+            : "The activity's name and content would be \(size.activityKit) bytes; iOS allows \(limit) for a Live Activity."
         throw APIError(.payloadTooLarge, "\(exceeded) " + (try LayoutCost.describe(filled, for: device.layoutVersion)))
     }
 
@@ -1258,10 +1252,6 @@ actor Store {
 
     private func count(_ rows: [Row]) throws -> Int {
         Int(try rows[0].integer("n"))
-    }
-
-    private func decode(_ text: String) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
 
     private static func text(_ value: JSONValue) -> String {

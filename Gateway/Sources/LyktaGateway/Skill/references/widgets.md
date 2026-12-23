@@ -130,7 +130,7 @@ app's examples.
 ## Taps
 
 From Lykta 0.14.0, `button` and `toggle` work in every family except
-`accessoryInline`, and never in the background. Their [layout rules](layout.md#links-buttons-and-toggles)
+`accessoryInline`, and never in the background. Their [layout rules](controls.md)
 are the same as for Live Activities: a toggle sets its data boolean, and a
 button applies `set`, `add` and `now` using the data from before the tap.
 The gateway commits the change and its action log together and raises the

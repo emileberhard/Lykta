@@ -55,9 +55,19 @@ public struct LyktaActivity: Codable, Hashable, Sendable {
 
         public func encoded(for layoutVersion: Version?) throws(LayoutError) -> Self {
             guard form == .legacy, Self.isCompact(for: layoutVersion) else { return self }
-            guard let json = Deflate.decompress(Array(packed), limit: Layout.maximumBytes) else {
+            return Self(title: title, layout: layout, packed: Data(try Deflate.compress(unpacked(), dictionary: WireDictionary.v1)), form: .compact, hash: hash)
+        }
+
+        private func unpacked() throws(LayoutError) -> [UInt8] {
+            guard let json = Deflate.decompress(Array(packed), limit: Layout.maximumBytes, dictionary: form == .compact ? WireDictionary.v1 : []) else {
                 throw LayoutError("the stored layout cannot be decompressed")
             }
+            return json
+        }
+
+        public func encoded(showing count: Int, of presses: Presses) throws(LayoutError) -> Self? {
+            let json = presses.layout(showing: count).json
+            guard json.count <= Layout.maximumBytes else { return nil }
             return Self(title: title, layout: layout, packed: Data(try Deflate.compress(json, dictionary: WireDictionary.v1)), form: .compact, hash: hash)
         }
 
@@ -76,8 +86,10 @@ public struct LyktaActivity: Codable, Hashable, Sendable {
                 form = .legacy
                 hash = fnv1a(Array(title.utf8) + [0] + Array(packed))
             }
-            let dictionary = form == .compact ? WireDictionary.v1 : []
-            layout = Deflate.decompress(Array(packed), limit: Layout.maximumBytes, dictionary: dictionary).flatMap { try? Layout(json: $0) }
+            layout = switch form {
+            case .legacy: Deflate.decompress(Array(packed), limit: Layout.maximumBytes).flatMap { try? Layout(json: $0) }
+            case .compact: Deflate.decompress(Array(packed), limit: Layout.maximumBytes, dictionary: WireDictionary.v1).flatMap { try? Layout(delivered: $0) }
+            }
         }
 
         public func encode(to encoder: any Encoder) throws {

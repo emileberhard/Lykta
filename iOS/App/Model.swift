@@ -43,6 +43,14 @@ final class Model {
     private let telemetry = Telemetry()
     private let processStarted = ContinuousClock.now
     private var tapAnswers: [UUID: [String: ContinuousClock.Instant]] = [:]
+    private var tapPaces: [UUID: TapPace] = [:]
+    private static let tapInterval = Duration.milliseconds(400)
+
+    private struct TapPace {
+        let newest: Double
+        var appliedAt: ContinuousClock.Instant?
+    }
+
     private var credentials: Credentials?
     private var times: [UUID: ActivityTimes] = [:]
     private var requestedEnds: Set<UUID> = []
@@ -341,6 +349,7 @@ final class Model {
             detail["to"] = .string(to)
             detail["timestamp"] = .number(timestamp)
         case .missing: detail["outcome"] = .string("missing")
+        case .superseded: detail["outcome"] = .string("superseded")
         case let .state(state): detail["outcome"] = .string(state.rawValue)
         case .unreadable: detail["outcome"] = .string("unreadable")
         case .none: detail["outcome"] = .string("none")
@@ -350,6 +359,16 @@ final class Model {
     }
 
     private func apply(_ update: ActionUpdate, to id: UUID) async -> TapUpdate.Outcome {
+        guard update.contentState.layout != nil else { return .unreadable }
+        let last = tapPaces[id]
+        guard update.timestamp > last?.newest ?? 0 else { return .superseded }
+        tapPaces[id] = TapPace(newest: update.timestamp, appliedAt: last?.appliedAt)
+        if let due = last?.appliedAt?.advanced(by: Self.tapInterval), due > .now {
+            try? await Task.sleep(until: due)
+            guard tapPaces[id]?.newest == update.timestamp else { return .superseded }
+        }
+        tapPaces = tapPaces.filter { $0.key == id || $0.value.appliedAt.map { $0.duration(to: .now) < .seconds(60) } ?? true }
+        tapPaces[id]?.appliedAt = .now
         let result = await TapUpdate.apply(update, to: id) { [self] in
             let now = ContinuousClock.now
             pruneTapAnswers(at: now)
@@ -748,6 +767,7 @@ private nonisolated enum TapUpdate {
     enum Outcome: Sendable {
         case called(inSync: Bool, updateMs: Double, from: String, to: String, timestamp: Double)
         case missing
+        case superseded
         case state(ObservedState)
         case unreadable
         case none
@@ -761,7 +781,6 @@ private nonisolated enum TapUpdate {
         guard [.pending, .active, .stale].contains(shown.activityState) else {
             return .state(ObservedState(shown.activityState))
         }
-        guard update.contentState.layout != nil else { return .unreadable }
         let current = shown.content.state.fingerprint
         let next = update.contentState.fingerprint
         let content = ActivityContent(state: update.contentState,

@@ -9,9 +9,9 @@ boundary below. `CLAUDE.md` is a symlink to this file.
 
 | Path | Owns |
 | --- | --- |
-| `Core` | Layout language, templates, `ContentState` wire format and device API types; no dependencies |
+| `Core` | Layout language, templates, `Presses`, which finds what each press will change, `ContentState` wire format and device API types; no dependencies |
 | `iOS` | The Xcode project, its `Config` and everything only the iPhone app ships |
-| `iOS/Rendering` | SwiftUI for every node and modifier, the Lock Screen view, the widget view and the tap intents; the app, widget extension, notification extension and `LyktaRender` compile it, the last for Mac Catalyst, where ActivityKit's environment values do not exist, and `LYKTA_APP` marks app-only live timers; `LYKTA_WIDGET` selects widget-native circular progress, while the app and notification extension draw a determinate ring |
+| `iOS/Rendering` | SwiftUI for every node and modifier, the Lock Screen view, the widget view, the tap intents and `PressView`, which draws press results at the touch; the app, widget extension, notification extension and `LyktaRender` compile it, the last for Mac Catalyst, where ActivityKit's environment values do not exist, and `LYKTA_APP` marks app-only live timers; `LYKTA_WIDGET` selects widget-native circular progress, while the app and notification extension draw a determinate ring |
 | `iOS/Widgets` | The Live Activity configuration and Dynamic Island presentations, and the Lykta widget: its timeline provider, the states it draws and its push handler |
 | `iOS/Gateway` | The phone's link to its gateway, compiled into the app and the widget extension: `GatewayClient`, the Keychain items, among them the widget credential, the widget's `WidgetSelection` intent with its entity query, and `WidgetCache` |
 | `iOS/Previews` | The gallery's Lock Screen card, Dynamic Island, widget and notification banner previews, which the app and `LyktaRender` share |
@@ -34,8 +34,8 @@ boundary below. `CLAUDE.md` is a symlink to this file.
 
 ## Invariants
 
-- A layout change touches `Core`, `Rendering` and the skill's `layout.md`
-  together. Gateway tests compile every JSON example in `layout.md`, start
+- A layout change touches `Core`, `Rendering` and the skill's `layout.md` or
+  `controls.md` together. Gateway tests compile every JSON example in both, start
   every activity in the skill's `examples`, send every notification in
   `examples/notifications` and put every widget in `examples/widgets`, and
   do the same for the App Store cards in `iOS/AppStore/cards`. Look at a layout change with
@@ -48,7 +48,8 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   with `Choice.record`, and mark a new value form explicitly; a feature that is
   never recorded is never gated. A request field the layout decoder never
   sees, such as a notification's `link`, gets its row and a
-  `Layout.Requirement` that `Store` checks. Enum type names are part of feature names, so
+  `Layout.Requirement` that `Store` checks. The gateway alone adds `pressed`
+  and `revision`, which only delivered content may hold. Enum type names are part of feature names, so
   renaming one fails release admission. SVG markup counts as the single feature
   `svg`; when the SVG subset grows, record its new elements and attributes. The
   gateway refuses a layout with `app_update_required` when the phone's reported
@@ -91,7 +92,8 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   when it teaches a technique the examples lack.
 - The gateway is the only content authority. The app never calls
   `Activity.request`, authors content or schedules local notifications; it
-  applies every readable gateway-computed `ActionUpdate` to a live activity.
+  applies every readable gateway-computed `ActionUpdate` to a live activity,
+  unless a newer answer overtakes it within `Model.tapInterval`.
   The gateway stamps each answer with its own clock, at least one millisecond
   above the last push and answer. `Store.claim` sends update and end pushes
   only in a later whole second than both. Preserve both rules so ActivityKit
@@ -102,6 +104,15 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   activity only when the gateway reports it ended, or on Reset. The gateway's
   answer to End Activity, which names the activity by its id, is such a
   report.
+- A press result drawn at the touch is the gateway's own, computed by `Presses`
+  from the stored template and data and admitted like the press itself. It
+  must look exactly like the update that follows: a patch keeps its node's size
+  and place, and visible controls, clock-dependent values and anything the
+  comparison cannot prove wait for the update. A new layout key or modifier
+  gets its case in that comparison in the same change. Stored content,
+  fingerprints, admission and the end push stay unmarked, and marks give way
+  to content at the 4 KB limits. The phone predicts nothing and takes an
+  unanswered result back within two seconds.
 - An activity or widget tap changes data only through the gateway, in the
   transaction that logs it: a toggle sets its boolean and a button applies its
   `set`, `add` and `now`, all read from the data before the tap. A tap counts

@@ -73,7 +73,8 @@ lykta render activities/deploy deploy.json
 Look at the image, fix what you see and render again, then send the PUT. A
 warning names a presentation too tall for the phone, such as a Lock Screen
 taller than 160 points, which the phone shrinks or cuts off as the image
-shows, or one that draws nothing. Text in the image runs up to 4 % wider than
+shows, or one that draws nothing, or buttons whose
+[results wait](#buttons-and-toggles) and how to show them at the touch. Text in the image runs up to 4 % wider than
 on the phone, so text that fits there fits the phone, and its lines differ in
 height by up to a point.
 Renders never reach the phone or spend its start budget. They are drawn on a
@@ -172,17 +173,19 @@ activity look generated:
 - one example's structure with the new content swapped in
 
 Before designing your first layout, read the
-[layout reference](references/layout.md) and every [example](#examples) at
+[layout](references/layout.md) and [controls](references/controls.md)
+references and every [example](#examples) at
 once, with these commands. Each prints about as much as one tool result
 shows, so run them as separate calls, in parallel where your harness allows; a
 script that runs several in one call gets cut off.
 
 ```sh
 lykta docs references/layout.md
+lykta docs references/controls.md examples/living-room.json examples/shopping-list.json examples/agent-question.json
 lykta docs examples/recipe-steps.json examples/puppy-potty.json examples/pr-inbox.json
 lykta docs examples/jira-release.json examples/ai-usage.json examples/orion-return.json
 lykta docs examples/homelab.json examples/movie-night.json examples/printer.json
-lykta docs examples/solar-eclipse.json examples/agent-question.json examples/app-review.json examples/shopping-list.json
+lykta docs examples/solar-eclipse.json examples/app-review.json
 ```
 
 Together they show the range: drawn scenery, charts,
@@ -255,7 +258,7 @@ EOF
 
 ## Buttons and toggles
 
-Layouts can hold links, buttons and toggles (see the layout reference). A
+Layouts can hold [links, buttons and toggles](references/controls.md). A
 toggle changes a boolean in the activity's or widget's data on the gateway and
 redraws the activity or reloads the widget, so a checklist works while no agent
 runs. A button can change the data the same way with `set`, `add` and `now`, so
@@ -280,18 +283,21 @@ open until an action arrives, so loop on it with the returned cursor to answer
 presses within a second. Toggle changes appear as
 `{"toggle": "items.0.done", "isOn": true}`. Actions are kept for a day.
 
-A button that changes the data shows its result on the tap, before any agent
-has seen the press; one that changes nothing shows nothing until your PUT
-arrives, a second or more later. So give every button a visible change with
-`set`, `add` or `now`, even when an agent does the real work, such as marking
-the pressed option or showing "Starting…", and correct it with a PUT if the
-work fails. In a picker, every option's button sets what marks the selection
-for all options, such as each option's background color. Make the change itself
-quick: text a control changes takes `{"contentTransition": "identity"}`,
-which shows the new value at once and every step of a burst of taps, where
-the default animation takes most of a second, and a background, color or bar
-a control changes takes
-`{"animation": {"value": "{{level}}", "curve": "linear", "duration": 0.05}}`.
+A button should answer at the touch. The phone shows what `set` and `add`
+change at once when the changed values keep their size and place, before the
+gateway or any agent has seen the press; `now` and everything that moves take
+about a second, and a button that changes nothing shows nothing until your
+PUT arrives. So give every button a visible change with `set` or `add`, even
+when an agent does the real work, such as marking the pressed option or
+showing "Starting…", and correct it with a PUT if the work fails. Give the
+values it changes a fixed `frame`, keep the same controls on screen, and set
+an opaque `background`; [fast presses](references/controls.md#fast-presses) has
+the rules. `lykta render` and a PUT with a layout list in `warnings` every
+button whose result waits and what to change. Fix those before you finish,
+unless the wait is intended, such as for a control that disappears. For a
+change that waits, `{"contentTransition": "identity"}` on its text and
+`{"animation": {"value": "{{level}}", "curve": "linear", "duration": 0.05}}`
+on its colors and bars save most of another second of animation.
 
 Such a press has already changed the data when it reaches you, so read the
 activity or widget for the result instead of applying the press again. A
@@ -403,11 +409,12 @@ real ones with `now` rather than computing them.
 | [app-review](examples/app-review.json) | App Store review stages for a build, on a card colored by the review state |
 | [homelab](examples/homelab.json) | A server dashboard of a CPU chart and gauges, each linking to Grafana, that flags a missed heartbeat |
 | [jira-release](examples/jira-release.json) | A release's issues as a donut chart, light theme, a link per blocker |
+| [living-room](examples/living-room.json) | A lamp's dimmer and scene picker whose buttons all answer at the touch, because every value they change keeps its place |
 | [movie-night](examples/movie-night.json) | A film timer between drawn curtains that pauses, takes a break with the lights up and resumes where it stopped |
 | [orion-return](examples/orion-return.json) | Artemis II's figure-eight path around the Moon and home, drawn in SVG with Orion placed by progress |
 | [pr-inbox](examples/pr-inbox.json) | Pull requests as rows from a list that slide in and out, each opening GitHub |
 | [printer](examples/printer.json) | A drawn printer whose print grows in the filament's color, with a camera check and pause and resume buttons that move the finish time |
 | [puppy-potty](examples/puppy-potty.json) | Time since the last trip outside around a drawn puppy; a button restarts the clock and counts the trip, with an Apple Watch view |
-| [recipe-steps](examples/recipe-steps.json) | Cookbook steps looked up by number that slide in on Next and Back, with a ring timer each timed step starts and stops |
+| [recipe-steps](examples/recipe-steps.json) | Cookbook steps looked up by number that change at the touch of Next and Back, with a ring timer each timed step starts and stops |
 | [shopping-list](examples/shopping-list.json) | A checklist grouped by aisle that works without an agent and follows light and dark mode |
 | [solar-eclipse](examples/solar-eclipse.json) | A countdown to totality over the eclipse's phases, drawn in SVG with a glowing corona |

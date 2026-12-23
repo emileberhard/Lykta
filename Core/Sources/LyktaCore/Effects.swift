@@ -6,6 +6,13 @@ public struct Effects: Equatable, Sendable {
         case add(Double)
         case addSeconds(since: String)
         case now(plus: Double)
+
+        var dependsOnTime: Bool {
+            switch self {
+            case .set, .add: false
+            case .addSeconds, .now: true
+            }
+        }
     }
 
     private let changes: [String: Change]
@@ -60,6 +67,12 @@ public struct Effects: Equatable, Sendable {
             result = try result.replacing(path, with: value)
         }
         return result
+    }
+
+    func foreseen(in data: JSONValue) throws(LayoutError) -> JSONValue? {
+        guard !changes.values.contains(where: \.dependsOnTime) else { return nil }
+        let result = try applied(to: data, at: .distantPast)
+        return result == data ? nil : result
     }
 
     private enum Amount: Decodable {

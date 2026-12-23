@@ -448,7 +448,8 @@ activity taps, duplicate action IDs and widget taps return 204. That covers
 steppers, resets and pause buttons without a scripting language or an agent,
 and anything richer stays with agents.
 
-The phone applies every readable answer to its live activity. It records
+The phone applies every readable answer to its live activity unless a newer
+one overtakes it. It records
 whether its prior fingerprint matches `from`. ActivityKit orders the
 answers and pushes. On an iPhone 14 Plus running iOS 27.0.1, it rejected older
 local writes and APNs pushes, including local writes 0.1 ms apart, and
@@ -495,6 +496,64 @@ would close that, and is not built.
 | 0.22.0 | 0.21.x | Answers between two pushes share a timestamp. Reordered answers can briefly show an older value, and the first answer on a fresh activity can be dropped. |
 | 0.22.0 | Rolled back to 0.21.x | An old-style answer can have a stamp below the one already shown. The next newer push restores delivery. |
 
+**A press shows its result at the touch.** The path above takes 0.7 to 1.1 s:
+iOS starts the app's intent 170 to 290 ms after the touch, the gateway answers
+in about 160 ms, and iOS then draws the update for 340 ms on an iPhone 14 Plus
+and 630 ms on an iPhone 17 Pro. The one thing iOS changes without running any
+app code is a `Toggle` with an intent, which switches between two archived
+pictures. So every delivery to a phone on Lykta 0.23.0 or later carries the
+results of the presses it offers. `Presses` in Core applies each button's
+effects to the data, fills the template and compares the two layouts. A result
+goes into the node it replaces as `pressed`, keyed by button name, beside the
+activity's `revision`, so patches are ordinary nodes, compress against the
+content they repeat and cost 50 to 250 bytes. On the phone each button becomes
+an inert drawing under a clear `Toggle`, whose on state draws the patches over
+the values they replace.
+
+The comparison admits only results that cannot look wrong. A patch covers the
+smallest node whose size and place the press keeps; the visible controls never
+change ahead of the update, and results that need the gateway's clock, move
+something or draw outside their frame wait for it. The Lock Screen needs an
+opaque `background` for a patch to cover the old value. The gateway admits each
+result as it would admit the press, and an answer carries at most 16 buttons,
+256 drawn parts and what fits beside the content in both 4 KB limits, cheapest
+first. Unmarked content stays what `Store` keeps, fingerprints and measures, so
+a marked and a plain delivery of one revision share a fingerprint, and the end
+push is plain. `warnings` in the answers to renders and to PUTs with a layout
+name what waits and the change that fixes it, because the agent is the only one
+who can.
+
+The mechanism fits four behaviors filmed on iOS 27.3.1:
+
+- iOS dims what a touched control draws to 40 % and brings it back over about
+  350 ms, so a patch with changed text draws up to four copies, which together
+  start at 87 %.
+- A press without an update, because the gateway refused it or could not be
+  reached, would keep the new value forever. The old value therefore returns
+  over it after 1.8 s, near the 2 s at which iOS cuts an activity's animations.
+- iOS animates the replaced node from its old value when the update arrives,
+  under the vanished patch. The node takes the revision as its identity with
+  an identity transition, so the update is unseen and nothing rolls or slides.
+  Its neighbors without a `transition` of their own get the identity one too,
+  because a node that gains or loses a patch would otherwise fade in.
+- The toggle's identity includes the revision, so every update returns it to off.
+
+A patch shows one press from the revision on screen. Repeated presses all
+count at the gateway, and the update shows their sum; presses of different
+buttons within one update can briefly show the later one's result alone.
+The app applies the newest answer at once and further ones at most every
+400 ms, because iOS starts the draw over for each update and five presses
+250 ms apart otherwise showed nothing for 1.7 s. An intent whose answer a newer
+one overtook reports `superseded`.
+
+Alternatives were a counting stepper as a layout node, which solves one
+control; a second Lock Screen per button, which passed the widget extension's
+30 MB limit at three copies; computing results on the phone, which would move
+templates and effects into the app and give content a second authority; and
+guidance alone, which leaves the 0.7 s floor. Expensive to change later are the
+`pressed` and `revision` keys, which installed phones read, and the promise
+that agents may rely on results at the touch.
+
 Taps share a one-day action log (up to 1,000 per phone). Agents long-poll
 `GET /v1/actions` from a cursor. The cursor on an activity or widget PUT
 represents the latest press reflected in its data. In the same transaction
@@ -509,8 +568,7 @@ and released device wire forms stay readable.
 The goal is to show any agent-authored control result at ActivityKit speed,
 with the gateway as the content authority. A counter above the last push
 alone failed the fresh-activity floor. Stamping all pushes into the future
-would change every delivery and was unmeasured. Phone prediction would
-remove about 100 ms out of roughly 700 ms. Keeping paths is safe when an
+would change every delivery and was unmeasured. Keeping paths is safe when an
 agent is behind because it preserves existing values. Replaying later taps
 over the agent's data would require an exact cursor and could invent a
 value. Partial PUTs and skill guidance alone would leave whole-data
@@ -946,6 +1004,8 @@ limit bounds.
 
 - The `ContentState` encoding and the `LyktaActivity` type name, which
   installed apps and pushes depend on.
+- The delivered `pressed` and `revision` keys, which installed apps read and
+  agents cannot write.
 - The meaning of existing layout keys, which agents' saved layouts rely on.
   Adding keys is cheap.
 - Released rows of `Layout.introduced`, which gate every phone that reported

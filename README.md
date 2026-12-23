@@ -67,7 +67,8 @@ spend their output on the activity rather than on HTTP plumbing. Before
 sending, `lykta render` gives the agent an image of every presentation, in
 light and dark, so it sees its design without waiting for the phone. The skill
 covers the API, its [layout reference](Gateway/Sources/LyktaGateway/Skill/references/layout.md)
-covers every node, modifier and reusable layout part, its [widgets reference](Gateway/Sources/LyktaGateway/Skill/references/widgets.md)
+covers every node, modifier and reusable layout part, its [controls reference](Gateway/Sources/LyktaGateway/Skill/references/controls.md)
+covers links, buttons and toggles and how to make them answer at the touch, its [widgets reference](Gateway/Sources/LyktaGateway/Skill/references/widgets.md)
 covers Home Screen and Lock Screen widgets and their buttons and toggles, and its [notifications reference](Gateway/Sources/LyktaGateway/Skill/references/notifications.md)
 covers senders, sounds and images. The [example activities](Gateway/Sources/LyktaGateway/Skill/examples)
 show what an agent can build, from an App Review tracker to a shared shopping

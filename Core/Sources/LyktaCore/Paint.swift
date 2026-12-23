@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Paint: Decodable, Sendable {
+public enum Paint: Decodable, Equatable, Sendable {
     public enum Level: String, Choice { case primary, secondary, tertiary, quaternary }
     public enum Direction: String, Choice { case vertical, horizontal, diagonal, radial, angular }
 
@@ -35,8 +35,8 @@ public enum Paint: Decodable, Sendable {
 }
 
 extension Paint {
-    public struct Mesh: Decodable, Sendable {
-        public struct Point: Decodable, Sendable {
+    public struct Mesh: Decodable, Equatable, Sendable {
+        public struct Point: Decodable, Equatable, Sendable {
             public let position: SIMD2<Float>
             public let color: ColorValue
 
@@ -86,7 +86,7 @@ extension Paint {
     }
 }
 
-public enum ColorValue: Decodable, Sendable {
+public enum ColorValue: Decodable, Equatable, Sendable {
     public enum Name: String, Choice {
         case red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, white, gray, black, clear, accent
     }
