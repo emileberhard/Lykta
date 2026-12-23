@@ -79,16 +79,30 @@ struct ActivityDetail: Encodable, Sendable {
 struct ActivityPut: Encodable, Sendable {
     let detail: ActivityDetail
     let payloadBytes: Int
+    let warnings: [String]
 
     func encode(to encoder: any Encoder) throws {
         try detail.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(payloadBytes, forKey: .payloadBytes)
+        if !warnings.isEmpty { try fields.encode(warnings, forKey: .warnings) }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case payloadBytes
+        case payloadBytes, warnings
     }
+}
+
+extension JSONValue {
+    init(stored text: String) throws {
+        self = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    }
+}
+
+struct Press: Sendable {
+    let from: String
+    let arrival: Int
+    let stamp: Double
 }
 
 struct Activity: Sendable {

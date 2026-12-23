@@ -61,6 +61,7 @@
                 {"fontDesign": "serif"},
                 {"foreground": "#C8432B"},
                 {"contentTransition": {"numericText": "{{step}}"}},
+                {"lineLimit": 1},
                 {"frame": {"width": 34, "alignment": "leading"}}
               ]
             },
@@ -72,7 +73,7 @@
                 {"fontDesign": "serif"},
                 {"lineLimit": 3},
                 {"minimumScaleFactor": 0.8},
-                {"frame": {"maxWidth": "infinity", "alignment": "leading"}},
+                {"frame": {"maxWidth": "infinity", "height": 75, "alignment": "leading"}},
                 {"transition": [{"push": "trailing"}, "opacity"]},
                 {"id": "{{step}}"}
               ]
@@ -202,19 +203,11 @@
     },
     "expanded": {
       "leading": {
-        "text": "{{step}}",
-        "modifiers": [
-          {"font": 34},
-          {"fontWeight": "bold"},
-          {"fontDesign": "serif"},
-          {"foreground": "#FF7A5C"},
-          {"contentTransition": {"numericText": "{{step}}"}},
-          {"padding": {"leading": 8}}
-        ]
-      },
-      "center": {
-        "concat": [{"text": "{{dish}}", "modifiers": [{"fontWeight": "semibold"}]}, " · step {{step}} of {{of}}"],
-        "modifiers": [{"font": "subheadline"}, {"fontDesign": "serif"}]
+        "concat": [
+          {"text": "{{step}}", "modifiers": [{"font": 28}, {"fontWeight": "bold"}, {"foreground": "#FF7A5C"}]},
+          {"text": " of {{of}}", "modifiers": [{"font": "subheadline"}, {"foreground": "#C9B2A6"}]}
+        ],
+        "modifiers": [{"fontDesign": "serif"}, {"padding": {"leading": 8}}]
       },
       "trailing": {
         "if": "{{timer.on}}",
@@ -234,11 +227,11 @@
                 {"bold": true},
                 {"monospacedDigit": true},
                 {"multilineTextAlignment": "center"},
-                {"frame": {"width": 30}}
+                {"frame": {"width": 28}}
               ]
             }
           ],
-          "modifiers": [{"frame": {"width": 38, "height": 38}}]
+          "modifiers": [{"frame": {"width": 34, "height": 34}}]
         },
         "modifiers": [{"padding": {"trailing": 4}}]
       },
@@ -250,8 +243,7 @@
               {"font": "callout"},
               {"fontDesign": "serif"},
               {"lineLimit": 2},
-              {"fixedSize": "vertical"},
-              {"frame": {"maxWidth": "infinity", "alignment": "leading"}},
+              {"frame": {"maxWidth": "infinity", "height": 42, "alignment": "leading"}},
               {"transition": [{"push": "trailing"}, "opacity"]},
               {"id": "{{step}}"}
             ]
@@ -307,7 +299,7 @@
           }
         ],
         "spacing": 4,
-        "modifiers": [{"animation": {"curve": "smooth", "value": "{{step}}"}}]
+        "modifiers": [{"padding": {"top": -8}}, {"animation": {"curve": "smooth", "value": "{{step}}"}}]
       }
     },
     "background": "#FBF3E4",

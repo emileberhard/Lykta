@@ -174,17 +174,19 @@ struct Delivery: Sendable {
                     }
                 }
                 detail["channel"] = .string(channel)
-                let payload = try activity.payload(.start, now: now, channel: channel, layoutVersion: job.layoutVersion)
+                let (payload, presses) = try activity.payload(.start, now: now, channel: channel, layoutVersion: job.layoutVersion)
                 detail["payloadBytes"] = .number(Double(payload.count))
+                detail["presses"] = .number(Double(presses))
                 detail["uniqueID"] = try await push.start(payload, deviceToken: token, environment: job.environment, id: id, idleMs: &idleMs).map(JSONValue.string)
             case .update, .end:
                 guard let channel = activity.channel else { return Attempt(outcome: .channelGone, detail: detail) }
                 let event: Payload.Event = job.kind == .end ? .end : .update
                 let priority = job.immediate ? 10 : 5
-                let payload = try activity.payload(event, now: now, layoutVersion: job.layoutVersion)
+                let (payload, presses) = try activity.payload(event, now: now, layoutVersion: job.layoutVersion)
                 detail["channel"] = .string(channel)
                 detail["alert"] = .bool(activity.alert != nil)
                 detail["payloadBytes"] = .number(Double(payload.count))
+                detail["presses"] = .number(Double(presses))
                 detail["uniqueID"] = try await push.broadcast(payload, channel: channel, priority: priority, environment: job.environment, id: id, idleMs: &idleMs)
                     .map(JSONValue.string)
             case .deleteChannel:

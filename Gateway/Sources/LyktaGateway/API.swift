@@ -53,6 +53,7 @@ struct API: Sendable {
     private static let skillFiles: [String: [UInt8]] = [
         "SKILL.md": PackageResources.SKILL_md,
         "references/layout.md": PackageResources.layout_md,
+        "references/controls.md": PackageResources.controls_md,
         "references/notifications.md": PackageResources.notifications_md,
         "references/widgets.md": PackageResources.widgets_md,
         "examples/agent-question.json": PackageResources.agent_question_json,
@@ -60,6 +61,7 @@ struct API: Sendable {
         "examples/app-review.json": PackageResources.app_review_json,
         "examples/homelab.json": PackageResources.homelab_json,
         "examples/jira-release.json": PackageResources.jira_release_json,
+        "examples/living-room.json": PackageResources.living_room_json,
         "examples/movie-night.json": PackageResources.movie_night_json,
         "examples/orion-return.json": PackageResources.orion_return_json,
         "examples/pr-inbox.json": PackageResources.pr_inbox_json,
@@ -140,8 +142,8 @@ struct API: Sendable {
             return .noContent
         case ("POST", "v1/device/actions"):
             let device = try await phone(request)
-            let update = try await store.act(device, try Self.decode(request.body), arrival: arrival)
-            return update.map { Self.json(200, $0) } ?? .noContent
+            guard let (activity, press) = try await store.act(device, try Self.decode(request.body), arrival: arrival) else { return .noContent }
+            return Self.json(200, try activity.answer(to: press, layoutVersion: device.layoutVersion))
         case ("GET", "v1/actions"):
             let device = try await agent(request)
             let wait = try Self.wait(request)
@@ -235,17 +237,24 @@ struct API: Sendable {
         case ("POST", "v1/render/{kind}/{name}"):
             let device = try await agent(request)
             let name = try Self.name(path[3])
-            let (input, presentations): (RenderInput, [String]) = switch path[2] {
+            let input: RenderInput, presentations: [String]
+            var warnings: [String] = []
+            switch path[2] {
             case "activities":
-                (try await store.renderActivity(device, name: name, request: try Self.activityRequest(request.body), maximumLiveActivities: maximumLiveActivities, now: now),
-                 ["lock", "expanded", "compact", "minimal"])
+                let activity = try await store.renderActivity(device, name: name, request: try Self.activityRequest(request.body),
+                                                              maximumLiveActivities: maximumLiveActivities, now: now)
+                input = .activity(title: activity.title, layout: try JSONValue(stored: activity.layout), data: try JSONValue(stored: activity.data))
+                presentations = ["lock", "expanded", "compact", "minimal"]
+                warnings = try activity.pressWarnings(for: device.layoutVersion, now: now)
             case "widgets":
-                (try await store.renderWidget(device, name: name, request: try Self.decode(request.body), now: now),
-                 ["small", "medium", "large", "circular", "rectangular", "inline"])
+                input = try await store.renderWidget(device, name: name, request: try Self.decode(request.body), now: now)
+                presentations = ["small", "medium", "large", "circular", "rectangular", "inline"]
             case "notifications":
-                (try await store.renderNotification(device, request: try NotificationRequest.decode(try Self.decode(request.body))), ["banner", "avatar"])
+                input = try await store.renderNotification(device, request: try NotificationRequest.decode(try Self.decode(request.body)))
+                presentations = ["banner", "avatar"]
             default:
-                (try await store.renderPart(device, name: name, node: try Self.decode(request.body)), ["lock"])
+                input = try await store.renderPart(device, name: name, node: try Self.decode(request.body))
+                presentations = ["lock"]
             }
             let id = try await renders.submit(device: device.id, name: name, input: input, presentations: presentations)
             var outcome: Result<RenderReply, APIError>?
@@ -264,7 +273,8 @@ struct API: Sendable {
                 error.retryAfter = 5
                 throw error
             }
-            return Self.json(200, try outcome.get())
+            let reply = try outcome.get()
+            return Self.json(200, RenderReply(id: reply.id, warnings: reply.warnings + warnings))
         case ("GET", "v1/render/images/{id}"):
             let device = try await agent(request)
             guard let id = UUID(uuidString: path[3]) else { throw APIError(.notFound, "No render has the id \(path[3]).") }
@@ -291,10 +301,11 @@ struct API: Sendable {
             let device = try await agent(request)
             let name = try Self.name(path[2])
             let wait = try Self.wait(request)
-            let (activity, payloadBytes) = try await store.put(device, name: name, request: try Self.activityRequest(request.body),
-                                                               maximumLiveActivities: maximumLiveActivities, now: now)
+            let body = try Self.activityRequest(request.body)
+            let (activity, payloadBytes) = try await store.put(device, name: name, request: body, maximumLiveActivities: maximumLiveActivities, now: now)
+            let warnings = body.layout == nil ? [] : try activity.pressWarnings(for: device.layoutVersion, now: now)
             try await waiting(wait, on: store.changes) { try await store.attempted(activity, now: Self.now()) }
-            return Self.json(200, ActivityPut(detail: try await store.detail(device, id: activity.id), payloadBytes: payloadBytes))
+            return Self.json(200, ActivityPut(detail: try await store.detail(device, id: activity.id), payloadBytes: payloadBytes, warnings: warnings))
         case ("DELETE", "v1/activities/{name}"):
             let device = try await agent(request)
             let dismissAfter = try request.query["dismissAfter"].map { text in

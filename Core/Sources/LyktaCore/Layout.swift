@@ -32,13 +32,21 @@ public struct Layout: Decodable, Sendable {
     public let background: ColorValue?
     public let keyline: ColorValue?
     public let link: URL?
+    public let revision: Int?
     public private(set) var requirement: Requirement?
     private(set) var features: [String] = []
 
     static let nodeKeys: Set<String> = ["lockScreen", "compactLeading", "compactTrailing", "minimal", "small"]
 
     public init(json: [UInt8]) throws(LayoutError) {
-        let decoded = try decodeLayout(Layout.self, json: json)
+        try self.init(decodeLayout(Layout.self, json: json))
+    }
+
+    init(delivered json: [UInt8]) throws(LayoutError) {
+        try self.init(decodeLayout(Layout.self, json: json, userInfo: [.isDelivered: true]))
+    }
+
+    private init(_ decoded: (value: Layout, log: FeatureLog)) throws(LayoutError) {
         self = decoded.value
         try roots.admit()
         requirement = decoded.log.requirement
@@ -60,9 +68,11 @@ public struct Layout: Decodable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
-        try fields.allowOnly(["lockScreen", "compactLeading", "compactTrailing", "minimal", "expanded", "small",
-                              "background", "keyline", "link"])
-        fields.recordKeys(in: "layout")
+        let delivered: Set<String> = decoder.isDelivered ? ["revision"] : []
+        try fields.allowOnly(delivered.union(["lockScreen", "compactLeading", "compactTrailing", "minimal", "expanded", "small",
+                                              "background", "keyline", "link"]))
+        fields.recordKeys(in: "layout", except: delivered)
+        revision = try fields.optional("revision")
         lockScreen = try fields.required("lockScreen")
         compactLeading = try fields.required("compactLeading")
         compactTrailing = try fields.required("compactTrailing")
@@ -92,12 +102,22 @@ public struct Layout: Decodable, Sendable {
     }
 }
 
-func decodeLayout<T: Decodable>(_ type: T.Type, json: [UInt8]) throws(LayoutError) -> (value: T, log: FeatureLog) {
+extension CodingUserInfoKey {
+    static let isDelivered = CodingUserInfoKey(rawValue: "isDelivered")!
+}
+
+private extension Decoder {
+    var isDelivered: Bool { userInfo[.isDelivered] != nil }
+}
+
+func decodeLayout<T: Decodable>(_ type: T.Type, json: [UInt8], userInfo: [CodingUserInfoKey: any Sendable] = [:]) throws(LayoutError)
+    -> (value: T, log: FeatureLog) {
     guard json.count <= Layout.maximumBytes else {
         throw LayoutError("layout is \(json.count) bytes; the limit is \(Layout.maximumBytes)")
     }
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .custom(Layout.date)
+    decoder.userInfo = userInfo
     let log = FeatureLog()
     do {
         return (try FeatureLog.$current.withValue(log) { try decoder.decode(T.self, from: Data(json)) }, log)
@@ -137,29 +157,44 @@ extension [Node] {
     }
 }
 
-public struct Node: Decodable, Sendable {
+public struct Node: Decodable, Equatable, Sendable {
     public let content: Content
     public let modifiers: [Modifier]
+    public let pressed: [String: Node]
+    public let pressedButtons: Set<String>
 
     public init(from decoder: any Decoder) throws {
-        if let container = try? decoder.singleValueContainer(),
-           let text = (try? container.decode(String.self)) ?? (try? container.decode(Double.self))?.textValue {
-            if (try? container.decode(String.self)) == nil { FeatureLog.record("number", at: decoder.codingPath) }
-            content = .text(text)
+        let fields: Fields
+        do {
+            fields = try decoder.container(keyedBy: Key.self)
+        } catch {
+            let container = try decoder.singleValueContainer()
+            if let text = try? container.decode(String.self) {
+                content = .text(text)
+            } else if let number = try? container.decode(Double.self) {
+                FeatureLog.record("number", at: decoder.codingPath)
+                content = .text(number.textValue)
+            } else {
+                throw error
+            }
             modifiers = []
+            pressed = [:]
+            pressedButtons = []
             return
         }
-        let fields = try decoder.container(keyedBy: Key.self)
         guard fields.codingPath.count < 4 * Layout.maximumDepth else { throw fields.invalid("nests too deeply") }
         let kinds = fields.allKeys.map(\.stringValue).filter { Content.fields[$0] != nil }
         guard kinds.count == 1, let kind = kinds.first, let allowed = Content.fields[kind] else {
             throw fields.invalid("a node is a string or an object with one of \(Content.fields.keys.sorted().joined(separator: ", "))")
         }
-        try fields.allowOnly(allowed.union([kind, "modifiers"]))
+        let delivered: Set<String> = decoder.isDelivered ? ["pressed"] : []
+        try fields.allowOnly(allowed.union([kind, "modifiers"]).union(delivered))
         fields.record(kind, at: kind)
-        fields.recordKeys(in: kind, except: [kind, "modifiers"])
+        fields.recordKeys(in: kind, except: [kind, "modifiers", "pressed"])
         modifiers = try fields.optional("modifiers") ?? []
         content = try Content(kind, fields)
+        pressed = try fields.optional("pressed") ?? [:]
+        pressedButtons = (content.children + Self.overlays(modifiers)).reduce(into: Set(pressed.keys)) { $0.formUnion($1.pressedButtons) }
     }
 
     var isInline: Bool {
@@ -187,19 +222,19 @@ public struct Node: Decodable, Sendable {
     }
 
     var children: [Node] {
-        content.children + overlays
+        content.children + Self.overlays(modifiers)
     }
 
     var descendants: [Node] {
         [self] + children.flatMap(\.descendants)
     }
 
-    var shown: [Node] {
+    public var shown: [Node] {
         let branch = if case let .conditional(.value(holds), then, otherwise) = content { [holds ? then : otherwise].compactMap(\.self) } else { content.children }
-        return [self] + (branch + overlays).flatMap(\.shown)
+        return [self] + (branch + Self.overlays(modifiers)).flatMap(\.shown)
     }
 
-    private var overlays: [Node] {
+    static func overlays(_ modifiers: [Modifier]) -> [Node] {
         modifiers.compactMap { if case let .overlay(node) = $0 { node } else { nil } }
     }
 
@@ -212,7 +247,7 @@ public struct Node: Decodable, Sendable {
 }
 
 extension Node {
-    public indirect enum Content: Sendable {
+    public indirect enum Content: Equatable, Sendable {
         public var isSymbol: Bool {
             if case .symbol = self { true } else { false }
         }
@@ -259,7 +294,7 @@ extension Node {
             case center, leading, trailing, top, bottom, topLeading, topTrailing, bottomLeading, bottomTrailing
         }
 
-        public enum Condition: Decodable, Sendable {
+        public enum Condition: Decodable, Equatable, Sendable {
             public enum Environment: String, Choice {
                 case stale, dark, luminanceReduced, fullscreen, limitedWidth, fullColor, accented, vibrant, showsBackground
             }
@@ -278,12 +313,12 @@ extension Node {
             }
         }
 
-        public enum Progress: Sendable {
+        public enum Progress: Equatable, Sendable {
             case value(Double)
             case interval(ClosedRange<Date>, countsDown: Bool, pausedAt: Date?)
         }
 
-        public struct Shape: Sendable {
+        public struct Shape: Equatable, Sendable {
             public enum Kind: String, Choice { case rectangle, roundedRectangle, circle, ellipse, capsule, containerRelativeShape }
             public enum LineCap: String, Choice { case butt, round, square }
 
@@ -297,7 +332,7 @@ extension Node {
             public let trim: ClosedRange<Double>
         }
 
-        public struct Gauge: Sendable {
+        public struct Gauge: Equatable, Sendable {
             public enum Style: String, Choice { case circular, circularCapacity, linear, linearCapacity }
 
             public let value: Double
@@ -309,11 +344,11 @@ extension Node {
             public let maximumValueLabel: Node?
         }
 
-        public struct Chart: Sendable {
+        public struct Chart: Equatable, Sendable {
             public static let maximumMarks = 8
             public static let maximumValues = 100
 
-            public struct Mark: Decodable, Sendable {
+            public struct Mark: Decodable, Equatable, Sendable {
                 public enum Kind: String, Choice { case line, area, bar, point, rule, sector }
                 public enum Interpolation: String, Choice { case linear, monotone, catmullRom, cardinal, stepStart, stepCenter, stepEnd }
 

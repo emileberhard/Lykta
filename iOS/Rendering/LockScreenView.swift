@@ -46,7 +46,11 @@ struct LockScreenView: View {
                 .compact()
                 .padding(12)
             } else {
+                #if LYKTA_WIDGET
+                LockScreenRoot(layout: layout, activity: activity, isStale: isStale)
+                #else
                 Root(node: layout.lockScreen, target: target, isStale: isStale)
+                #endif
             }
         } else {
             Fallback(title: state.title).padding(16)

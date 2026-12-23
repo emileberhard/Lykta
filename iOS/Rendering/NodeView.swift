@@ -10,6 +10,14 @@ struct NodeView: View {
     }
 
     var body: some View {
+        #if LYKTA_WIDGET
+        if node.pressedButtons.isEmpty { drawn.steady(node) } else { drawn.early(node).steady(node) }
+        #else
+        drawn
+        #endif
+    }
+
+    @ViewBuilder private var drawn: some View {
         if let text = Text(node) {
             node.modifiers.filter { !$0.isTextModifier }.reduce(AnyView(text)) { AnyView($0.modified(by: $1)) }
         } else {
@@ -52,7 +60,7 @@ struct NodeView: View {
         case let .link(url, label):
             Link(destination: url) { NodeView(label) }
         case let .button(name, label, style, _):
-            ButtonNodeView(name: name, label: label, style: style)
+            ButtonNodeView(name: name, label: label, style: style, spoken: Text(spoken: node))
         case let .toggle(path, isOn, label, style):
             ToggleNodeView(path: path, isOn: isOn, label: label, style: style)
         case let .grid(rows, alignment, horizontalSpacing, verticalSpacing):
@@ -205,18 +213,35 @@ private struct ButtonNodeView: View {
     let name: String
     let label: Node
     let style: Node.Content.ButtonStyle
+    let spoken: Text
     @Environment(\.actionTarget) private var target
+    #if LYKTA_WIDGET
+    @Environment(\.earlyButtons) private var earlyButtons
+    #endif
 
     var body: some View {
+        #if LYKTA_WIDGET
+        if earlyButtons.contains(name) {
+            styled(target: nil).allowsHitTesting(false).accessibilityHidden(true).early(button: name, spoken: spoken)
+        } else {
+            styled(target: target)
+        }
+        #else
+        styled(target: target)
+        #endif
+    }
+
+    @ViewBuilder private func styled(target: Action.Target?) -> some View {
         switch style {
-        case .automatic: button
-        case .plain: button.buttonStyle(.plain)
-        case .bordered: button.buttonStyle(.bordered)
-        case .borderedProminent: button.buttonStyle(.borderedProminent)
+        case .automatic: button(target: target)
+        case .plain where target == nil: NodeView(label)
+        case .plain: button(target: target).buttonStyle(.plain)
+        case .bordered: button(target: target).buttonStyle(.bordered)
+        case .borderedProminent: button(target: target).buttonStyle(.borderedProminent)
         }
     }
 
-    @ViewBuilder private var button: some View {
+    @ViewBuilder private func button(target: Action.Target?) -> some View {
         switch target {
         case let .activity(activity): Button(intent: ButtonIntent(activity: activity, button: name)) { NodeView(label) }
         case let .widget(widget): Button(intent: WidgetButtonIntent(widget: widget, button: name)) { NodeView(label) }
@@ -285,10 +310,11 @@ private struct ConditionalNodeView: View {
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     #if targetEnvironment(macCatalyst)
     private let isFullscreen = false
+    private let isLimitedInWidth = false
     #else
     @Environment(\.isActivityFullscreen) private var isFullscreen
-    #endif
     @Environment(\.isDynamicIslandLimitedInWidth) private var isLimitedInWidth
+    #endif
     @Environment(\.widgetRenderingMode) private var renderingMode
     @Environment(\.showsWidgetContainerBackground) private var showsBackground
 
@@ -316,6 +342,13 @@ extension EnvironmentValues {
 }
 
 private extension Text {
+    init(spoken button: Node) {
+        let shown = button.shown
+        let labels = shown.flatMap(\.modifiers).compactMap { if case let .accessibilityLabel(label) = $0 { Text(verbatim: label) } else { nil } }
+        let parts = labels.isEmpty ? shown.filter { if case .concat = $0.content { false } else { true } }.compactMap { Text($0, inline: true) } : [labels[0]]
+        self = parts.dropFirst().reduce(parts.first ?? Text(verbatim: "")) { Text("\($0) \($1)") }
+    }
+
     init?(_ node: Node, inline: Bool = false) {
         switch node.content {
         case let .text(text): self.init(verbatim: text)

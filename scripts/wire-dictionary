@@ -50,7 +50,7 @@ let package = Package(
 
 
 def snippets():
-    text = (SKILL / "references" / "layout.md").read_text()
+    text = "".join((SKILL / "references" / name).read_text() for name in ("layout.md", "controls.md"))
     blocks = re.findall(r"```json\n(.*?)```", text, re.S)
     return [json.dumps(json.loads(block), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
             for block in blocks if '"use"' not in block]

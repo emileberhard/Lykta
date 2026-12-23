@@ -119,9 +119,9 @@ below, its optional fields and an optional `modifiers` array.
 | `{"if": condition, "then": node}` | `else`; give `then`, `else` or both, and a missing branch draws nothing. Conditions: `stale`, `dark`, `luminanceReduced` (Always-On display), `fullscreen` (the activity fills the screen), `limitedWidth`, `fullColor` (drawn in its own colors), `accented` (the system tints it, as on a tinted Home Screen), `vibrant` (drawn in shades of one color over the wallpaper, as on the Lock Screen), `showsBackground` (false where the system removes the background, such as StandBy), or `true`/`false` from data: `{"if": "{{failed}}", ...}`. |
 | `{"grid": [[nodes], [nodes]]}` | Rows of cells whose columns line up. `alignment`, `horizontalSpacing`, `verticalSpacing`. |
 | `{"chart": [marks]}` | `min` and `max` for the value axis, `axes` (false). See [charts](#charts). |
-| `{"link": url, "label": node}` | Opens the URL. See [links, buttons and toggles](#links-buttons-and-toggles). |
-| `{"button": name, "label": node}` | `style`: `automatic`, `plain`, `bordered`, `borderedProminent`. `set`, `add`, `now` change the data when pressed. |
-| `{"toggle": "data.path", "label": node}` | `style`: `switch` (default), `button`, `checkbox`. Shows and flips the boolean at that data path. |
+| `{"link": url, "label": node}` | Opens the URL. See [controls](controls.md). |
+| `{"button": name, "label": node}` | `style`: `automatic`, `plain`, `bordered`, `borderedProminent`. `set`, `add`, `now` change the data when pressed. See [controls](controls.md). |
+| `{"toggle": "data.path", "label": node}` | `style`: `switch` (default), `button`, `checkbox`. Shows and flips the boolean at that data path. See [controls](controls.md). |
 | `{"accessoryBackground": true}` | The system's translucent backdrop for `accessoryCircular` and `accessoryRectangular`, placed first in a `zstack`. Only there. |
 
 ## Modifiers
@@ -253,82 +253,6 @@ limit; repeating a path costs little because pushes are compressed.
 {
   "svg": "<svg viewBox='0 0 200 60'><path d='M10 50C60 0 140 0 190 50' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='2' stroke-dasharray='3 4'/><path d='M10 50C60 0 140 0 190 50' fill='none' stroke='currentColor' stroke-width='3' stroke-linecap='round' pathLength='1' stroke-dasharray='{{progress}} 2'/><path d='M10 50C60 0 140 0 190 50' fill='none' stroke='currentColor' stroke-width='9' stroke-linecap='round' pathLength='1' stroke-dasharray='0 2' stroke-dashoffset='-{{progress}}'/></svg>",
   "modifiers": [{"foreground": "orange"}]
-}
-```
-
-## Links, buttons and toggles
-
-Live Activities take controls only in `lockScreen` and `expanded`. Widgets
-take buttons and toggles in `systemSmall`, `systemMedium`, `systemLarge`,
-`accessoryCircular` and `accessoryRectangular`, from Lykta 0.14.0. They take
-links in the Home Screen families and `accessoryRectangular`. `accessoryInline`
-and the background take no controls, and a label cannot contain another
-control. Buttons and toggles work once the phone is unlocked.
-
-- A `link` opens its URL, like the presentation-wide `link`.
-- A `button` press is delivered to agents through `GET /v1/actions` with the
-  button's name, which is 1 to 64 characters from `a-z`, `0-9`, `-`, `_` and
-  `.`. Unless the button changes the data itself, nothing on the phone changes
-  until an agent responds with an update.
-- A `toggle` names a boolean in the data instead of holding a state. A tap
-  flips that value on the gateway, which redraws the activity or reloads the widget and also
-  reports the change through `GET /v1/actions`. A checklist therefore works
-  without any agent listening. Inside `each`, `"toggle": "item.done"` names the
-  current entry.
-
-A button changes the data on the gateway, which redraws the activity or reloads the widget,
-so it works while no agent runs:
-
-| Key | Change |
-| --- | --- |
-| `set` | `{"path": value}` sets each path to the value. Values fill from the data like the rest of the layout, so `"set": {"answer": "{{choice.label}}"}` copies a label. |
-| `add` | `{"path": number}` adds the number to the number at the path. `{"path": {"since": "date.path"}}` adds the seconds since the date at that path, which moves a paused timer's start and end past the pause. |
-| `now` | `{"path": seconds}` sets the path to the time the gateway receives the press, in Unix seconds, plus the seconds. |
-
-Paths name values the data already holds, take `each` names and brackets like
-placeholders, and each value changes once per button. Every change reads the
-data as it was before the press. A press whose result the layout cannot show,
-such as Next past the last step, changes nothing. Buttons that share a name
-must change the data alike. A press counts only for a control the data shows,
-so a button in the branch of an `if` on data that is not taken does nothing,
-and a second tap on Pause after the activity paused is ignored.
-
-```json
-{
-  "hstack": [
-    {"button": "back", "label": {"symbol": "chevron.left"}, "add": {"index": -1}},
-    {"text": "{{steps[index].name}}"},
-    {"button": "next", "label": {"symbol": "chevron.right"}, "add": {"index": 1}}
-  ]
-}
-```
-
-A timer that pauses and resumes keeps `pausedAt` null while it runs:
-
-```json
-{
-  "hstack": [
-    {"timer": ["{{start}}", "{{end}}"], "pausedAt": "{{pausedAt}}", "modifiers": [{"frame": {"width": 56}}]},
-    {
-      "if": "{{paused}}",
-      "then": {"button": "resume", "label": {"symbol": "play.fill"}, "set": {"paused": false, "pausedAt": null},
-               "add": {"start": {"since": "pausedAt"}, "end": {"since": "pausedAt"}}},
-      "else": {"button": "pause", "label": {"symbol": "pause.fill"}, "set": {"paused": true}, "now": {"pausedAt": 0}}
-    }
-  ]
-}
-```
-
-```json
-{
-  "vstack": [
-    {"each": "items", "as": "item", "do": {
-      "toggle": "item.done", "style": "checkbox",
-      "label": {"if": "{{item.done}}", "then": {"text": "{{item.name}}", "modifiers": [{"strikethrough": true}]}, "else": "{{item.name}}"}
-    }},
-    {"button": "restock", "label": "Add more", "style": "bordered"}
-  ],
-  "alignment": "leading"
 }
 ```
 

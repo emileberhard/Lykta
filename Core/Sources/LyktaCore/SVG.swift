@@ -58,7 +58,7 @@ private struct SVGReader {
     private static let elements = "svg, g, path, rect, circle, ellipse, line, polyline, polygon, text, defs, linearGradient, radialGradient, stop, filter, feGaussianBlur, title, desc"
 
     let viewBox: Drawing.Rect
-    let size: (width: Double, height: Double)?
+    let size: Drawing.Size?
     private(set) var items: [Drawing.Item] = []
     private var gradients: [String: (gradient: Drawing.Gradient, usesBoundingBox: Bool)] = [:]
     private var blurs: [String: Double] = [:]
@@ -80,9 +80,9 @@ private struct SVGReader {
             throw LayoutError("<svg>: give a viewBox, such as viewBox=\"0 0 24 24\"")
         }
         size = switch (width, height) {
-        case let (width?, height?): (width, height)
-        case let (width?, nil): (width, width * viewBox.height / viewBox.width)
-        case let (nil, height?): (height * viewBox.width / viewBox.height, height)
+        case let (width?, height?): Drawing.Size(width: width, height: height)
+        case let (width?, nil): Drawing.Size(width: width, height: width * viewBox.height / viewBox.width)
+        case let (nil, height?): Drawing.Size(width: height * viewBox.width / viewBox.height, height: height)
         case (nil, nil): nil
         }
         try define(root)

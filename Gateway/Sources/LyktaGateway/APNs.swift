@@ -224,27 +224,60 @@ private final class Signer: Sendable {
 }
 
 extension Activity {
-    func payload(_ event: Payload.Event, now: Int, channel: String? = nil, layoutVersion: Version?) throws -> Data {
-        let state = try contentState().encoded(for: layoutVersion)
-        return try Self.encoder().encode(envelope(event, now: now, channel: channel, contentState: state))
+    func payload(_ event: Payload.Event, now: Int, channel: String? = nil, layoutVersion: Version?) throws -> (json: Data, presses: Int) {
+        let (state, presses) = event == .end ? (try contentState().encoded(for: layoutVersion), 0) : try delivered(for: layoutVersion, now: now)
+        return (try Self.encoder().encode(envelope(event, now: now, channel: channel, contentState: state)), presses)
     }
 
-    func actionUpdate(from previous: String, contentState: LyktaActivity.ContentState, arrival: TimeInterval, layoutVersion: Version?) throws -> ActionUpdate {
-        let state = try contentState.encoded(for: layoutVersion)
-        let stamp = max(arrival, Double(lastSentAt), answerAt) + 0.001
-        return ActionUpdate(from: previous, contentState: state, timestamp: stamp,
-                            staleDate: staleDate(at: Int(arrival)), relevanceScore: relevance)
+    func answer(to press: Press, layoutVersion: Version?) throws -> ActionUpdate {
+        ActionUpdate(from: press.from, contentState: try delivered(for: layoutVersion, now: press.arrival).state, timestamp: press.stamp,
+                     staleDate: staleDate(at: press.arrival), relevanceScore: relevance)
     }
 
-    func admissionBytes(contentState: LyktaActivity.ContentState, now: Int, layoutVersion: Version?) throws -> (push: Int, activityKit: Int) {
+    private func presses(for layoutVersion: Version?, now: Int) throws -> Presses? {
+        guard let layoutVersion, layoutVersion >= Presses.since else { return nil }
+        return try Presses(on: contentState(), template: JSONValue(stored: layout), data: JSONValue(stored: data), revision: revision) { next in
+            if let requirement = next.layout?.requirement, requirement.version > layoutVersion {
+                return "\(requirement.path) uses \(requirement.feature), which needs Lykta \(requirement.version) or later."
+            }
+            let size = try admissionBytes(of: next.encoded(for: layoutVersion), now: now)
+            return size.fits ? nil : "the update would be \(max(size.push, size.activityKit)) bytes; Apple allows \(Store.maximumPayloadBytes)."
+        }
+    }
+
+    func pressWarnings(for layoutVersion: Version?, now: Int) throws -> [String] {
+        guard let presses = try presses(for: layoutVersion, now: now) else { return [] }
+        return presses.warnings(showing: try fitting(presses, now: now)?.count ?? 0)
+    }
+
+    private func delivered(for layoutVersion: Version?, now: Int) throws -> (state: LyktaActivity.ContentState, presses: Int) {
+        if let presses = try presses(for: layoutVersion, now: now), let fitting = try fitting(presses, now: now) { return (fitting.state, fitting.count) }
+        return (try contentState().encoded(for: layoutVersion), 0)
+    }
+
+    private func fitting(_ presses: Presses, now: Int) throws -> (state: LyktaActivity.ContentState, count: Int)? {
+        let state = try contentState()
+        for count in stride(from: presses.count, to: 0, by: -1) {
+            if let marked = try state.encoded(showing: count, of: presses), try admissionBytes(of: marked, now: now).fits { return (marked, count) }
+        }
+        return nil
+    }
+
+    struct PushSize {
+        let push: Int
+        let activityKit: Int
+
+        var fits: Bool { max(push, activityKit) <= Store.maximumPayloadBytes }
+    }
+
+    func admissionBytes(of state: LyktaActivity.ContentState, now: Int) throws -> PushSize {
         let encoder = Self.encoder()
-        let state = try contentState.encoded(for: layoutVersion)
         let current = envelope(phase == .starting ? .start : .update, now: now, channel: String(repeating: "x", count: 64), contentState: state)
         var end = envelope(.end, now: now, contentState: state)
         end.aps.dismissalDate = now + 4 * 3600
         let escaping = JSONEncoder()
         let stored = try escaping.encode(LyktaActivity(id: id, name: name.rawValue)).count + escaping.encode(current.aps.contentState).count
-        return (max(try encoder.encode(current).count, try encoder.encode(end).count), stored)
+        return PushSize(push: max(try encoder.encode(current).count, try encoder.encode(end).count), activityKit: stored)
     }
 
     private func staleDate(at now: Int) -> Int? {

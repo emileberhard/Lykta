@@ -464,7 +464,7 @@ struct GatewayTests {
     }
 
     @Test func everyFeatureTheSkillUsesHasAVersion() throws {
-        let markdown = String(decoding: PackageResources.layout_md, as: UTF8.self)
+        let markdown = String(decoding: PackageResources.layout_md + PackageResources.controls_md, as: UTF8.self)
         let snippets = try markdown.components(separatedBy: "```json\n").dropFirst().map { block in
             try JSONDecoder().decode([String: JSONValue].self, from: Data(block.components(separatedBy: "\n```")[0].utf8))
         }
@@ -524,6 +524,62 @@ struct GatewayTests {
         #expect(try detail.data.value(at: "pausedAt") == .null)
         let pressed: Actions = try await send("GET", "/v1/actions?after=0").decoded()
         #expect(pressed.actions.map(\.button) == ["pause", "play"])
+    }
+
+    @Test(arguments: [(Layout.version, true), (Version(0, 22, 0), false)])
+    func everyDeliveryCarriesWhatTheNextPressWillShow(version: Version, early: Bool) async throws {
+        try await reportVersion("\(version) (1)", layoutVersion: version)
+        let started: Identified = try await put("dial", Self.dial)
+        try await deliver(at: now)
+        let tapped = Double(now) + 5.5
+        let answer: ActionUpdate = try await act(Action(id: UUID(), target: .activity(started.id), input: .button("up")), at: tapped).decoded()
+        let layout = try #require(answer.contentState.layout)
+        let number = layout.lockScreen.children[0]
+        #expect(number.content == .text("4"))
+        #expect(number.pressed.mapValues(\.content) == (early ? ["up": .text("5"), "down": .text("3")] : [:]))
+        #expect(layout.revision == (early ? 2 : nil))
+        #expect(abs(answer.timestamp - tapped) < 0.01)
+        try await deliver(at: Int(tapped) + Store.tapAnswerHold + 1)
+        #expect(try await send("DELETE", "/v1/activities/dial", at: tapped + 9).status == 200)
+        try await deliver(at: Int(tapped) + Store.tapAnswerHold + 12)
+        let events: Events = try await send("GET", "/v1/events").decoded()
+        let presses = events.events.filter { $0.name.hasPrefix("push.") && $0.detail["outcome"] == "accepted" }.map { [.string($0.name), $0.detail["presses"]] }
+        #expect(presses == [["push.start", .number(early ? 2 : 0)], ["push.update", .number(early ? 2 : 0)], ["push.end", .number(0)]])
+        let shown = try push.layouts.map { try #require(try Self.contentState($0).layout).lockScreen.pressedButtons }
+        #expect(shown == [early ? ["up", "down"] : [], early ? ["up", "down"] : [], []])
+    }
+
+    private struct Warned: Decodable { let warnings: [String]? }
+
+    @Test func pressResultsGiveWayToTheContentNearTheLimit() async throws {
+        var body = Self.dial
+        body = try body.replacing("data", with: ["level": .number(3), "text": ""])
+        body = try body.replacing("layout.compactLeading", with: "{{text}}")
+        let started: Identified = try await put("dial", body)
+        try await deliver(at: now)
+        var length = 3_600
+        while try await send("PUT", "/v1/activities/dial", body: ["data": ["level": .number(3), "text": .string(Self.noise(length + 10))]]).status == 200 { length += 10 }
+        #expect(length > 3_600)
+        let warned: Warned = try await send("PUT", "/v1/activities/dial", body: try body.replacing("data.text", with: .string(Self.noise(length)))).decoded()
+        #expect(warned.warnings?.count == 1 && warned.warnings?.first?.contains("too little room") == true, "\(warned.warnings ?? [])")
+        let answer: ActionUpdate = try await act(Action(id: UUID(), target: .activity(started.id), input: .button("up"))).decoded()
+        #expect(answer.contentState.layout?.lockScreen.pressedButtons == [])
+        #expect(answer.contentState.layout?.revision == nil)
+        #expect(push.sent == ["createChannel", "start"])
+    }
+
+    @Test func aPutWithALayoutNamesButtonsWhoseResultsWait() async throws {
+        let early: Warned = try await send("PUT", "/v1/activities/dial", body: Self.dial).decoded()
+        #expect(early.warnings == nil)
+        let loose = try Self.dial.replacing("layout.lockScreen.hstack.0", with: "{{level}}")
+        let warned: Warned = try await send("PUT", "/v1/activities/dial", body: loose).decoded()
+        #expect(warned.warnings?.count == 1)
+        #expect(warned.warnings?.first?.hasPrefix("Buttons down, up show their results about a second after the press") == true)
+        let updated: Warned = try await send("PUT", "/v1/activities/dial", body: ["data": ["level": .number(8)]]).decoded()
+        #expect(updated.warnings == nil)
+        try await reportVersion("0.22.0 (1)", layoutVersion: Version(0, 22, 0))
+        let older: Warned = try await send("PUT", "/v1/activities/dial", body: loose).decoded()
+        #expect(older.warnings == nil)
     }
 
     @Test func aPressTheLayoutCannotShowChangesNothing() async throws {
@@ -778,25 +834,21 @@ struct GatewayTests {
     private static let buttonCounter: JSONValue = ["title": "Counter", "layout": layout(counter), "data": ["count": .number(0)]]
     private static let widgetCounter: JSONValue = ["title": "Counter", "layout": ["systemSmall": counter], "data": ["count": .number(0)]]
 
-    @Test func signalWakesBeforeLongTimeoutAndHandlesPriorNotifyAndCancellation() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSignalWakesItsWaitersBeforeTheirTimeout() async throws {
         let signal = Signal()
-        let clock = ContinuousClock()
-        let priorStart = clock.now
-        let alreadySeen = signal.generation
+        let hour = Duration.seconds(3_600)
+        let first = signal.generation
         signal.notify()
-        try await signal.wait(since: alreadySeen, timeout: .seconds(10))
-        #expect(priorStart.duration(to: clock.now) < .seconds(2))
+        try await signal.wait(since: first, timeout: hour)
 
-        let seen = signal.generation
-        let started = clock.now
-        async let waiter: Void = signal.wait(since: seen, timeout: .seconds(10))
+        let second = signal.generation
+        async let waiter: Void = signal.wait(since: second, timeout: hour)
         try await Task.sleep(for: .milliseconds(10))
         signal.notify()
         try await waiter
-        #expect(started.duration(to: clock.now) < .seconds(2))
 
-        let cancelSeen = signal.generation
-        let cancelled = Task { try await signal.wait(since: cancelSeen, timeout: .seconds(10)) }
+        let third = signal.generation
+        let cancelled = Task { try await signal.wait(since: third, timeout: hour) }
         try await Task.sleep(for: .milliseconds(10))
         cancelled.cancel()
         await #expect(throws: CancellationError.self) { try await cancelled.value }
@@ -892,7 +944,7 @@ struct GatewayTests {
             let printed = try files.reduce(0) { $0 + $1.utf8.count + 9 + (try Data(contentsOf: skill.appending(path: $1)).count) }
             #expect(printed < 28_000, "\(files)")
         }
-        #expect(Set(commands.joined()) == Set(["references/layout.md"] + (try Self.exampleFiles()).map { "examples/\($0)" }))
+        #expect(Set(commands.joined()) == Set(["references/layout.md", "references/controls.md"] + (try Self.exampleFiles()).map { "examples/\($0)" }))
     }
 
     @Test func everyAnswerCarriesTheSameSkillDigest() async throws {
@@ -944,7 +996,7 @@ struct GatewayTests {
 
     static let snippetData: JSONValue = [
         "steps": .array([["name": "Build"], ["name": "Test"]]), "items": .array([["name": "Milk", "done": .bool(false)]]), "step": "Mix", "index": .number(1),
-        "progress": .number(0.6), "paused": .bool(true), "pausedAt": .number(1_793_000_000), "start": .number(1_792_999_000), "end": .number(1_793_002_000),
+        "progress": .number(0.6), "paused": .bool(true), "muted": .bool(false), "audible": .bool(true), "pausedAt": .number(1_793_000_000), "start": .number(1_792_999_000), "end": .number(1_793_002_000),
     ]
 
     static func layout(_ lockScreen: JSONValue) -> JSONValue {
@@ -976,6 +1028,19 @@ struct GatewayTests {
                                    "add": ["start": ["since": "pausedAt"]]]]),
         "data": ["playing": .bool(true), "pausedAt": .null, "start": .number(1_793_000_000)],
     ]
+
+    static let dial: JSONValue = [
+        "title": "Volume",
+        "layout": ["lockScreen": ["hstack": .array([
+            ["text": "{{level}}", "modifiers": .array([["lineLimit": .number(1)], ["frame": ["width": .number(40)]]])],
+            ["button": "up", "label": "+", "add": ["level": .number(1)]], ["button": "down", "label": "-", "add": ["level": .number(-1)]],
+        ])], "compactLeading": "a", "compactTrailing": "b", "minimal": "c", "background": "#101418"],
+        "data": ["level": .number(3)],
+    ]
+
+    static func contentState(_ layout: String) throws -> LyktaActivity.ContentState {
+        try JSONDecoder().decode(LyktaActivity.ContentState.self, from: Data(JSONValue.object(["title": "", "layout": .string(layout)]).json))
+    }
 
     static let recipe: JSONValue = [
         "title": "Recipe",

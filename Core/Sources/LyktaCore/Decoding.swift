@@ -48,9 +48,9 @@ extension Choice {
         self = value
     }
 
-    static func record(_ value: Self, at path: [any CodingKey]) {
+    static func record(_ value: Self, at path: @autoclosure () -> [any CodingKey]) {
         let type = String(reflecting: Self.self)
-        FeatureLog.record("\(type.hasPrefix("LyktaCore.") ? String(type.dropFirst(10)) : type).\(value.rawValue)", at: path)
+        FeatureLog.record("\(type.hasPrefix("LyktaCore.") ? String(type.dropFirst(10)) : type).\(value.rawValue)", at: path())
     }
 }
 

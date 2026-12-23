@@ -1,0 +1,111 @@
+{
+  "title": "Living room lights",
+  "layout": {
+    "parts": {
+      "dim": {
+        "button": "dim",
+        "label": {
+          "symbol": "minus",
+          "modifiers": [{"font": 18}, {"fontWeight": "semibold"}, {"frame": {"width": 44, "height": 40}}, {"background": "#3B2D20"}, {"clip": "capsule"}]
+        },
+        "style": "plain",
+        "add": {"level": -1},
+        "modifiers": [{"foreground": "#FFF3E0"}, {"accessibilityLabel": "Dim"}]
+      },
+      "brighten": {
+        "button": "brighten",
+        "label": {
+          "symbol": "plus",
+          "modifiers": [{"font": 18}, {"fontWeight": "semibold"}, {"frame": {"width": 44, "height": 40}}, {"background": "#3B2D20"}, {"clip": "capsule"}]
+        },
+        "style": "plain",
+        "add": {"level": 1},
+        "modifiers": [{"foreground": "#FFF3E0"}, {"accessibilityLabel": "Brighten"}]
+      },
+      "level": {
+        "text": "{{levels[level]}}",
+        "modifiers": [
+          {"font": 26},
+          {"fontWeight": "semibold"},
+          {"fontDesign": "rounded"},
+          {"foreground": "#FFF3E0"},
+          {"lineLimit": 1},
+          {"frame": {"width": 68}}
+        ]
+      },
+      "scenes": {
+        "hstack": [
+          {
+            "each": "scenes",
+            "as": "scene",
+            "do": {
+              "button": "{{scene.id}}",
+              "label": {
+                "symbol": "{{scene.symbol}}",
+                "modifiers": [
+                  {"font": 17},
+                  {"foreground": "{{scene.ink[mood]}}"},
+                  {"frame": {"width": 48, "height": 40}},
+                  {"background": "{{scene.fill[mood]}}"},
+                  {"clip": "capsule"}
+                ]
+              },
+              "style": "plain",
+              "set": {"mood": "{{scene.id}}", "level": "{{scene.level}}"},
+              "modifiers": [{"accessibilityLabel": "{{scene.name}}"}]
+            }
+          }
+        ],
+        "spacing": 4
+      }
+    },
+    "lockScreen": {
+      "vstack": [
+        {
+          "hstack": [
+            {"symbol": "lamp.table.fill", "modifiers": [{"font": 19}, {"foreground": "#FFC46B"}]},
+            {"text": "Living room", "modifiers": [{"font": "headline"}, {"foreground": "#FFF3E0"}]},
+            {"spacer": true},
+            {"use": "scenes"}
+          ],
+          "spacing": 8
+        },
+        {
+          "hstack": [
+            {"use": "dim"},
+            {"use": "level"},
+            {"use": "brighten"},
+            {"gauge": "{{level}}", "max": 10, "style": "linearCapacity", "modifiers": [{"tint": "#FFC46B"}, {"padding": {"leading": 10}}]}
+          ],
+          "spacing": 4
+        }
+      ],
+      "spacing": 14,
+      "modifiers": [{"padding": 16}]
+    },
+    "compactLeading": {"symbol": "lamp.table.fill", "modifiers": [{"foreground": "#FFC46B"}]},
+    "compactTrailing": {"text": "{{levels[level]}}", "modifiers": [{"fontWeight": "semibold"}, {"fontDesign": "rounded"}, {"foreground": "#FFC46B"}]},
+    "minimal": {"text": "{{levels[level]}}", "modifiers": [{"font": 12}, {"fontWeight": "bold"}, {"fontDesign": "rounded"}, {"foreground": "#FFC46B"}]},
+    "expanded": {
+      "leading": {"symbol": "lamp.table.fill", "modifiers": [{"font": 22}, {"foreground": "#FFC46B"}, {"padding": {"leading": 6}}]},
+      "trailing": {"text": "Living room", "modifiers": [{"font": "subheadline"}, {"fontWeight": "semibold"}, {"foreground": "#D9BFA0"}, {"padding": {"trailing": 6, "top": 4}}]},
+      "bottom": {
+        "hstack": [{"use": "dim"}, {"use": "level"}, {"use": "brighten"}, {"spacer": true}, {"use": "scenes"}],
+        "spacing": 0,
+        "modifiers": [{"padding": {"top": 8}}]
+      }
+    },
+    "background": "#1D1510",
+    "keyline": "#FFC46B"
+  },
+  "data": {
+    "level": 6,
+    "levels": ["Off", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"],
+    "mood": "dinner",
+    "scenes": [
+      {"id": "read", "name": "Reading", "symbol": "book.fill", "level": 9, "ink": {"read": "#1D1510", "dinner": "#D9BFA0", "film": "#D9BFA0"}, "fill": {"read": "#FFC46B", "dinner": "#3B2D20", "film": "#3B2D20"}},
+      {"id": "dinner", "name": "Dinner", "symbol": "fork.knife", "level": 6, "ink": {"read": "#D9BFA0", "dinner": "#1D1510", "film": "#D9BFA0"}, "fill": {"read": "#3B2D20", "dinner": "#FFC46B", "film": "#3B2D20"}},
+      {"id": "film", "name": "Film", "symbol": "popcorn.fill", "level": 2, "ink": {"read": "#D9BFA0", "dinner": "#D9BFA0", "film": "#1D1510"}, "fill": {"read": "#3B2D20", "dinner": "#3B2D20", "film": "#FFC46B"}}
+    ]
+  }
+}
