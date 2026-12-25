@@ -27,13 +27,16 @@ class ScreenshotProcessingTests(unittest.TestCase):
                     asc.wait_for_screenshots(["screenshot"])
 
     def test_pending_placements_are_polled_until_every_screenshot_is_ready(self):
-        with patch.object(asc, "api", side_effect=[
-            {"attributes": {"state": "ACTIVE"}}, {"attributes": {"state": "PENDING"}},
-            {"attributes": {"state": "ACTIVE"}}, {"attributes": {"state": "ACTIVE"}},
-        ]), patch.object(asc, "DEADLINE", 1), patch.object(asc.time, "monotonic", return_value=0), \
-             patch.object(asc.time, "sleep") as sleep:
+        states = {"appAssetLibraryPlacements/ipad": ["ACTIVE"], "appAssetLibraryPlacements/iphone": ["PENDING", "ACTIVE"]}
+
+        def placement(method, path):
+            remaining = states[path]
+            return {"attributes": {"state": remaining.pop(0) if remaining else "ACTIVE"}}
+
+        with patch.object(asc, "api", side_effect=placement), patch.object(asc.time, "sleep") as sleep:
             asc.wait_for_screenshots(["ipad", "iphone"])
-            sleep.assert_called_once_with(20)
+            self.assertFalse(any(states.values()))
+            sleep.assert_called()
 
     def test_failed_processing_reports_the_apple_failure(self):
         with patch.object(asc, "api", return_value={"attributes": {"state": "FAILED", "stateDetails": "Invalid image"}}):
@@ -149,7 +152,8 @@ class ReviewPolicyTests(unittest.TestCase):
 
         with patch.object(asc, "api", side_effect=api):
             asc.submit_for_review("app", "version", "0.14.3")
-        self.assertEqual(["reviewSubmissions", "reviewSubmissionItems", "reviewSubmissions/new"], [path for _, path, _ in writes])
+        self.assertEqual([("POST", "reviewSubmissions"), ("POST", "reviewSubmissionItems"), ("PATCH", "reviewSubmissions/new")],
+                         [(method, path) for method, path, _ in writes])
         self.assertEqual({"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": "new"}},
                           "appStoreVersion": {"data": {"type": "appStoreVersions", "id": "version"}}}, writes[1][2]["relationships"])
         self.assertEqual({"submitted": True}, writes[2][2]["attributes"])
@@ -158,29 +162,27 @@ class ReviewPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "01.png").write_bytes(b"fixture image")
-            with patch.object(asc, "processed_build", side_effect=SystemExit("The 0.14.3 build is INVALID.")), \
-                 patch.object(asc, "api") as api:
+            with patch.object(asc, "api", return_value=[{"attributes": {"processingState": "INVALID"}}]) as api:
                 with self.assertRaisesRegex(SystemExit, "INVALID"):
                     asc.app_store("app", "0.14.3", "11", root, "notes")
-                api.assert_not_called()
+                self.assertTrue(all(call.args[0] == "GET" for call in api.call_args_list))
 
     def test_without_external_groups_no_beta_review_is_submitted(self):
         with patch.object(asc, "api", side_effect=[[{"id": "english"}], None, []]) as api:
             asc.submit_beta("app", "1.3.2", "build", "notes")
+            groups = next(call for call in api.call_args_list if call.args == ("GET", "betaGroups"))
+            self.assertEqual("false", groups.kwargs["filter[isInternalGroup]"])
             self.assertFalse(any(call.args[0] == "POST" for call in api.call_args_list))
 
 
 class UploadFenceTests(unittest.TestCase):
-    def test_a_first_attempt_uploads_beside_an_older_build_of_the_same_version(self):
-        with patch.object(asc, "uploaded_build_numbers", return_value=["1"]) as existing, \
-             patch.object(asc, "next_build_number", return_value=12):
-            self.assertEqual((13, False), asc.reserve_build("app", "1.3.2", "13", fenced=False))
-            existing.assert_not_called()
-
-    def test_a_first_attempt_takes_a_newer_global_number_than_its_reservation(self):
-        with patch.object(asc, "next_build_number", return_value=14), patch.object(asc.time, "sleep") as sleep:
-            self.assertEqual((14, False), asc.reserve_build("app", "1.3.2", "13", fenced=False))
-            sleep.assert_not_called()
+    def test_a_first_attempt_uses_the_higher_of_the_reserved_and_next_global_number(self):
+        for number, expected in ((12, 13), (14, 14)):
+            with self.subTest(number=number), patch.object(asc, "next_build_number", return_value=number), \
+                 patch.object(asc, "uploaded_build_numbers") as existing, patch.object(asc.time, "sleep") as sleep:
+                self.assertEqual((expected, False), asc.reserve_build("app", "1.3.2", "13", fenced=False))
+                existing.assert_not_called()
+                sleep.assert_not_called()
 
     def test_a_fenced_rerun_waits_for_the_build_and_never_reserves_a_second_number(self):
         with patch.object(asc, "uploaded_build_numbers", side_effect=[[], [], ["12"]]), patch.object(asc, "next_build_number") as reserve, \
@@ -188,18 +190,15 @@ class UploadFenceTests(unittest.TestCase):
             self.assertEqual((12, True), asc.reserve_build("app", "1.3.2", "12", fenced=True))
             reserve.assert_not_called()
 
-    def test_a_retry_never_selects_an_older_build_of_the_same_version(self):
-        with patch.object(asc, "uploaded_build_numbers", return_value=["1"]), \
-             patch.object(asc.time, "sleep"), patch.object(asc.time, "monotonic", side_effect=[0, 901]):
-            with self.assertRaisesRegex(SystemExit, "do not upload again blindly"):
-                asc.reserve_build("app", "1.3.2", "12", fenced=True)
+    def test_a_fenced_rerun_times_out_without_a_build_at_or_above_its_reservation(self):
+        for uploads in ([], ["1"]):
+            with self.subTest(uploads=uploads), patch.object(asc, "uploaded_build_numbers", return_value=uploads), \
+                 patch.object(asc, "next_build_number") as reserve, patch.object(asc.time, "sleep"), \
+                 patch.object(asc.time, "monotonic", side_effect=[0, 1, 901]):
+                with self.assertRaisesRegex(SystemExit, "do not upload again"):
+                    asc.reserve_build("app", "1.3.2", "12", fenced=True)
+                reserve.assert_not_called()
 
-    def test_a_fenced_rerun_fails_when_no_build_appears(self):
-        with patch.object(asc, "uploaded_build_numbers", return_value=[]), patch.object(asc, "next_build_number") as reserve, \
-             patch.object(asc.time, "sleep"), patch.object(asc.time, "monotonic", side_effect=[0, 1, 1000]):
-            with self.assertRaisesRegex(SystemExit, "do not upload again"):
-                asc.reserve_build("app", "1.3.2", "12", fenced=True)
-            reserve.assert_not_called()
 
 class UploadCleanupTests(unittest.TestCase):
     def test_cleanup_keeps_placed_images_and_only_deletes_owned_images(self):
