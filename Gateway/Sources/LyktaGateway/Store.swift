@@ -350,7 +350,7 @@ actor Store {
                   revision, delivery, created_at, updated_at) VALUES (?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?)
                 """, id, device.id, name, title, Self.text(expandedLayout), Self.text(data), content, staleAfter, endsAt, relevance, alert, now, now)
         }
-        let activity = try self.activity(id)
+        let activity = try self.activity(device, id: id)
         let size = try Self.measure(activity, contentState: stored, filled: filled, on: device, now: now)
         try record("activity.put", device: device.id, activity: id, [
             "name": .string(name.rawValue), "created": .bool(current == nil), "revision": .number(Double(activity.revision)),
@@ -374,8 +374,8 @@ actor Store {
     }
 
     func attempted(_ activity: Activity, now: Int) throws -> Bool {
-        try !db.query("""
-            SELECT 1 FROM activities WHERE id = ? AND in_flight = 0 AND (sent_revision >= ? OR phase = 'ended' OR retry_at > ?)
+        try db.query("""
+            SELECT 1 FROM activities WHERE id = ? AND (in_flight = 1 OR (sent_revision < ? AND phase != 'ended' AND retry_at <= ?))
             """, activity.id, activity.revision, now).isEmpty
     }
 
@@ -393,10 +393,7 @@ actor Store {
 
     func end(_ device: Device, id: UUID, now: Int) throws {
         let ended = try db.transaction {
-            guard let row = try db.query("SELECT * FROM activities WHERE id = ? AND device_id = ?", id, device.id).first else {
-                throw APIError(.notFound, "No activity has the id \(id).")
-            }
-            let activity = try Activity(row)
+            let activity = try self.activity(device, id: id)
             guard [.starting, .live].contains(activity.phase) else { return false }
             _ = try end(activity, dismissAt: now, now: now, ["dismissAfter": .number(0)])
             return true
@@ -413,7 +410,7 @@ actor Store {
     }
 
     func detail(_ device: Device, id: UUID) throws -> ActivityDetail {
-        try detail(device, of: try activity(id))
+        try detail(device, of: try activity(device, id: id))
     }
 
     private func detail(_ device: Device, of activity: Activity) throws -> ActivityDetail {
@@ -1206,8 +1203,11 @@ actor Store {
             .first.map(Activity.init)
     }
 
-    private func activity(_ id: UUID) throws -> Activity {
-        try Activity(db.query("SELECT * FROM activities WHERE id = ?", id)[0])
+    private func activity(_ device: Device, id: UUID) throws -> Activity {
+        guard let row = try db.query("SELECT * FROM activities WHERE id = ? AND device_id = ?", id, device.id).first else {
+            throw APIError(.notFound, "No activity has the id \(id).")
+        }
+        return try Activity(row)
     }
 
     private func count(_ rows: [Row]) throws -> Int {

@@ -127,8 +127,10 @@ struct GatewayTests {
         #expect(unproven.status == 400)
     }
 
-    @Test func aPushFinishingAfterResetKeepsTheGatewayRunning() async throws {
-        try await put("build", Self.start)
+    @Test func aPushAndItsWaitingPutSurviveReset() async throws {
+        let seen = store.changes.generation
+        async let pending = send("PUT", "/v1/activities/build?wait=1", body: Self.start)
+        try await store.changes.wait(since: seen, timeout: .seconds(1))
         let jobs = try await store.claim(now: now, limit: 4)
         let reset = await api.handle(HTTPRequest(method: "DELETE", target: "/v1/device",
                                                  headers: ["authorization": "Bearer \(credentials.deviceSecret)"], body: []))
@@ -139,6 +141,8 @@ struct GatewayTests {
         }
         #expect(push.sent == ["createChannel"])
         #expect(try await store.channels().isEmpty)
+        let response = try await pending
+        #expect(response.status == 404)
     }
 
     @Test func aRestartingGatewayStartsNoNewRemoteStep() async throws {
