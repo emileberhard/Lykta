@@ -261,6 +261,19 @@ struct GatewayTests {
         #expect(try await status("build") == Status(state: "live", delivery: "unknown", error: "APNs outcome unknown: timed out"))
     }
 
+    @Test func aThrottledUpdateCannotDelayDismissal() async throws {
+        try await put("build", Self.start)
+        try await deliver(at: now)
+        try await put("build", ["data": ["step": "Test"]])
+        let update = try #require(try await store.claim(now: now + 1, limit: 1).first)
+        push.fail("update", .rejected(status: 429, reason: "TooManyRequests"))
+        let attempt = try await Delivery(store: store, push: push, shutdown: Shutdown()).send(update, now: now + 1)
+        #expect(try await send("DELETE", "/v1/activities/build?dismissAfter=0", at: Double(now + 1)).status == 200)
+        try await store.finish(update, attempt, now: now + 1)
+        try await deliver(at: now + 2)
+        #expect(push.sent.last == "end 10 dismissed")
+    }
+
     @Test func retriesThrottledUpdatesWithTheirAlert() async throws {
         try await put("build", Self.start)
         try await deliver(at: now)

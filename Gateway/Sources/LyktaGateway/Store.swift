@@ -1059,8 +1059,8 @@ actor Store {
             case let (_, .retry(error, throttled)):
                 try db.run("""
                     UPDATE activities SET retry_at = ?, failures = CASE WHEN ? THEN 1 ELSE failures + 1 END, delivery = ?, error = ?,
-                      alert = COALESCE(alert, ?) WHERE id = ?
-                    """, now + Self.retryDelay(after: failures), throttlingEnded, throttled ? DeliveryState.throttled : .pending, error, alert, id)
+                      alert = COALESCE(alert, ?) WHERE id = ? AND phase = ?
+                    """, now + Self.retryDelay(after: failures), throttlingEnded, throttled ? DeliveryState.throttled : .pending, error, alert, id, phase)
             case (.ended, _):
                 try db.run("UPDATE activities SET channel = NULL WHERE id = ?", id)
             case (.starting, .accepted):
