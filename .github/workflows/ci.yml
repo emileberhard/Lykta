@@ -28,6 +28,8 @@ jobs:
           restore-keys: gateway-${{ hashFiles('.github/workflows/ci.yml', 'Gateway/Package.resolved') }}-
       - run: swift test --package-path Core
       - run: swift test --package-path Gateway --force-resolved-versions
+        env:
+          IgnoreFileSystemDeviceInodeChanges: "YES"
       - name: PowerShell 7.6.8 for the lykta.ps1 check
         run: |
           curl -fsSL -o /tmp/powershell.tar.gz https://github.com/PowerShell/PowerShell/releases/download/v7.6.8/powershell-7.6.8-linux-x64.tar.gz
