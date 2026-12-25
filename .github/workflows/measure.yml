@@ -1,0 +1,30 @@
+name: Measure
+on:
+  push:
+    branches: [ci/faster-builds]
+permissions:
+  contents: read
+jobs:
+  linux:
+    name: ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [test, release]
+    container: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libicu74 libsqlite3-dev zlib1g-dev
+      - run: .github/measure/linux.sh ${{ matrix.mode }}
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --progress=plain --target build --build-arg JOBS=4 -t lykta-gateway-release .
