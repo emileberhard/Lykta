@@ -97,6 +97,8 @@ enum Schema {
           pushed_at INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
           failures INTEGER NOT NULL DEFAULT 0, in_flight INTEGER NOT NULL DEFAULT 0, error TEXT
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS widget_delivery ON widget_phones(in_flight, retry_at, pushed_at)
+          WHERE in_flight = 1 OR generation > pushed_generation;
         CREATE TABLE IF NOT EXISTS activities (
           id TEXT PRIMARY KEY,
           device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -125,6 +127,8 @@ enum Schema {
         ) STRICT;
         CREATE UNIQUE INDEX IF NOT EXISTS live_activity_names ON activities(device_id, name) WHERE phase IN ('starting', 'live');
         CREATE INDEX IF NOT EXISTS activity_devices ON activities(device_id);
+        CREATE INDEX IF NOT EXISTS activity_delivery ON activities(retry_at, last_sent_at) WHERE phase != 'ended' OR channel IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS activity_in_flight ON activities(in_flight) WHERE in_flight = 1;
         CREATE TABLE IF NOT EXISTS events (
           seq INTEGER PRIMARY KEY AUTOINCREMENT,
           id TEXT NOT NULL UNIQUE,
@@ -170,6 +174,8 @@ enum Schema {
           expires_at INTEGER NOT NULL
         ) STRICT;
         CREATE UNIQUE INDEX IF NOT EXISTS notification_names ON notifications(device_id, name);
+        CREATE INDEX IF NOT EXISTS notification_delivery ON notifications(state, retry_at, created_at)
+          WHERE state = 'queued' OR state = 'sending' OR in_flight = 1;
         CREATE TABLE IF NOT EXISTS media (
           id TEXT PRIMARY KEY,
           device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,

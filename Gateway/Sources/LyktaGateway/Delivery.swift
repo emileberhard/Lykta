@@ -8,14 +8,11 @@ enum Job: Sendable {
 }
 
 struct ActivityJob: Sendable {
-    enum Kind: String, Sendable { case start, update, end, deleteChannel }
-
     enum PriorityReason: String, Sendable { case interval, alert, tap, paced }
 
-    let kind: Kind
+    let activity: Activity
     let priorityReason: PriorityReason?
     var immediate: Bool { priorityReason != .paced }
-    let activity: Activity
     let environment: PushEnvironment
     let pushToken: PushToken?
     let tokenMoved: Bool
@@ -157,7 +154,7 @@ struct Delivery: Sendable {
             "revision": .number(Double(activity.revision)), "fingerprint": .string(try activity.fingerprint()),
             "compact": .bool(LyktaActivity.ContentState.isCompact(for: job.layoutVersion)),
         ]
-        if job.kind != .deleteChannel {
+        if activity.phase != .ended {
             detail["priority"] = .number(job.immediate ? 10 : 5)
             detail["idleMs"] = .null
         }
@@ -165,8 +162,8 @@ struct Delivery: Sendable {
         let outcome: Outcome
         var idleMs: Double?
         do {
-            switch job.kind {
-            case .start:
+            switch activity.phase {
+            case .starting:
                 guard let token = job.pushToken else { return Attempt(outcome: .failed("The phone has no push token.", clearsPushToken: false), detail: detail) }
                 detail["pushToStartToken"] = .string(fingerprint(token.description.utf8))
                 let channel: String
@@ -190,9 +187,9 @@ struct Delivery: Sendable {
                 detail["payloadBytes"] = .number(Double(payload.count))
                 detail["presses"] = .number(Double(presses))
                 detail["uniqueID"] = try await push.start(payload, deviceToken: token, environment: job.environment, id: id, idleMs: &idleMs).map(JSONValue.string)
-            case .update, .end:
+            case .live, .ending:
                 guard let channel = activity.channel else { return Attempt(outcome: .channelGone, detail: detail) }
-                let event: Payload.Event = job.kind == .end ? .end : .update
+                let event: Payload.Event = activity.phase == .ending ? .end : .update
                 let priority = job.immediate ? 10 : 5
                 let (payload, presses) = try activity.payload(event, now: now, layoutVersion: job.layoutVersion)
                 detail["channel"] = .string(channel)
@@ -201,14 +198,14 @@ struct Delivery: Sendable {
                 detail["presses"] = .number(Double(presses))
                 detail["uniqueID"] = try await push.broadcast(payload, channel: channel, priority: priority, environment: job.environment, id: id, idleMs: &idleMs)
                     .map(JSONValue.string)
-            case .deleteChannel:
+            case .ended:
                 guard let channel = activity.channel else { return Attempt(outcome: .accepted, detail: detail) }
                 detail["channel"] = .string(channel)
                 try await push.deleteChannel(channel, environment: job.environment)
             }
             outcome = .accepted
         } catch let error as APNsError {
-            outcome = job.kind == .start ? self.outcome(of: error, sentTo: job.environment, tokenMoved: job.tokenMoved) : Self.outcome(of: error)
+            outcome = activity.phase == .starting ? self.outcome(of: error, sentTo: job.environment, tokenMoved: job.tokenMoved) : Self.outcome(of: error)
         }
         if let idleMs { detail["idleMs"] = .number(idleMs) }
         return Attempt(outcome: outcome, detail: detail)

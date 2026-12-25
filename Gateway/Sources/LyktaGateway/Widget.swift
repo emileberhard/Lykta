@@ -82,7 +82,6 @@ struct WidgetDetail: Encodable, Sendable {
 
 struct Widget: Sendable {
     let id: UUID
-    let deviceID: UUID
     let name: Name
     let title: String
     let layout: JSONValue
@@ -97,13 +96,11 @@ struct Widget: Sendable {
 
     init(_ row: Row) throws {
         id = try row.text("id", as: UUID.init(uuidString:))
-        deviceID = try row.text("device_id", as: UUID.init(uuidString:))
         name = try row.text("name", as: Name.init(rawValue:))
         title = try row.string("title")
-        let decoder = JSONDecoder()
-        layout = try decoder.decode(JSONValue.self, from: Data(row.string("layout").utf8))
-        data = try decoder.decode(JSONValue.self, from: Data(row.string("data").utf8))
-        content = try decoder.decode(JSONValue.self, from: Data(row.string("content").utf8))
+        layout = try JSONValue(stored: row.string("layout"))
+        data = try JSONValue(stored: row.string("data"))
+        content = try JSONValue(stored: row.string("content"))
         requires = try row.text("requires", as: Version.init)
         staleAfter = try row.optionalInteger("stale_after").map(Int.init)
         revision = Int(try row.integer("revision"))

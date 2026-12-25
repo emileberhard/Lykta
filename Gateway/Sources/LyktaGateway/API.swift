@@ -173,7 +173,9 @@ struct API: Sendable {
             let wait = try Self.wait(request)
             let created = try await store.putNotification(device, name: name, request: try NotificationRequest.decode(try Self.decode(request.body)),
                                                           now: now)
-            try await waiting(wait, on: store.changes) { try await store.notificationAttempted(device, name: name, now: Self.now()) }
+            if wait > 0 {
+                try await waiting(wait, on: store.changes) { try await store.notificationAttempted(device, name: name, now: Self.now()) }
+            }
             return Self.json(created ? 201 : 200, try await store.notification(device, name: name, now: Self.now()))
         case ("GET", "v1/notifications/{name}"):
             return Self.json(200, try await store.notification(try await agent(request), name: try Self.name(path[2]), now: now))
@@ -191,7 +193,7 @@ struct API: Sendable {
         case ("POST", "v1/device/widgets/credential"):
             return Self.json(200, try await store.widgetCredential(try await phone(request)))
         case ("PUT", "v1/device/widgets"):
-            try await store.reportWidgets(try await widgetPhone(request), report: try Self.decode(request.body), now: now)
+            try await store.reportWidgets(try await widgetPhone(request), report: try Self.decode(request.body))
             return .noContent
         case ("GET", "v1/device/widgets"):
             return Self.json(200, ["widgets": try await store.widgetSummaries(try await widgetPhone(request))])
@@ -221,7 +223,9 @@ struct API: Sendable {
             let name = try Self.name(path[2])
             let wait = try Self.wait(request)
             let result = try await store.putWidget(device, name: name, request: try Self.decode(request.body), now: now)
-            try await waiting(wait, on: store.changes) { try await store.widgetAttempted(device, id: result.id, deadline: now + wait, now: Self.now()) }
+            if wait > 0 {
+                try await waiting(wait, on: store.changes) { try await store.widgetAttempted(device, id: result.id, deadline: now + wait, now: Self.now()) }
+            }
             return Self.json(result.created ? 201 : 200, try await store.widgetDetail(device, name: name, now: Self.now()))
         case ("DELETE", "v1/widgets/{name}"):
             try await store.deleteWidget(try await agent(request), name: try Self.name(path[2]))
@@ -304,7 +308,9 @@ struct API: Sendable {
             let body = try Self.activityRequest(request.body)
             let (activity, payloadBytes) = try await store.put(device, name: name, request: body, maximumLiveActivities: maximumLiveActivities, now: now)
             let warnings = body.layout == nil ? [] : try activity.pressWarnings(for: device.layoutVersion, now: now)
-            try await waiting(wait, on: store.changes) { try await store.attempted(activity, now: Self.now()) }
+            if wait > 0 {
+                try await waiting(wait, on: store.changes) { try await store.attempted(activity, now: Self.now()) }
+            }
             return Self.json(200, ActivityPut(detail: try await store.detail(device, id: activity.id), payloadBytes: payloadBytes, warnings: warnings))
         case ("DELETE", "v1/activities/{name}"):
             let device = try await agent(request)
@@ -362,28 +368,26 @@ struct API: Sendable {
     }
 
     private func agent(_ request: HTTPRequest) async throws -> Device {
-        guard let device = try await store.device(agentToken: try Self.bearer(request)) else { throw Self.unauthorized }
+        guard let device = try await store.device(agentToken: try Self.bearer(request)) else { throw APIError.unauthorized }
         return device
     }
 
     private func phone(_ request: HTTPRequest) async throws -> Device {
-        guard let device = try await store.device(secret: try Self.bearer(request)) else { throw Self.unauthorized }
+        guard let device = try await store.device(secret: try Self.bearer(request)) else { throw APIError.unauthorized }
         return device
     }
 
-    private func widgetPhone(_ request: HTTPRequest) async throws -> Device {
-        guard let device = try await store.widgetDevice(token: try Self.bearer(request)) else { throw Self.unauthorized }
+    private func widgetPhone(_ request: HTTPRequest) async throws -> UUID {
+        guard let device = try await store.widgetDevice(token: try Self.bearer(request)) else { throw APIError.unauthorized }
         return device
     }
 
     private func worker(_ request: HTTPRequest) throws {
-        guard renders.isWorker(try Self.bearer(request)) else { throw Self.unauthorized }
+        guard renders.isWorker(try Self.bearer(request)) else { throw APIError.unauthorized }
     }
 
-    private static let unauthorized = APIError(.unauthorized, "Send Authorization: Bearer <token>.")
-
     private static func bearer(_ request: HTTPRequest) throws -> String {
-        guard let value = request.headers["authorization"], value.hasPrefix("Bearer ") else { throw unauthorized }
+        guard let value = request.headers["authorization"], value.hasPrefix("Bearer ") else { throw APIError.unauthorized }
         return String(value.dropFirst(7))
     }
 

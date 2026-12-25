@@ -16,17 +16,6 @@ nonisolated struct WidgetExample: Identifiable, Sendable {
 
     var route: Route { Route(id: id) }
 
-    @concurrent static func bundled(at date: Date) async -> [WidgetExample] {
-        guard let folder = Bundle.main.url(forResource: "examples", withExtension: nil)?.appending(path: "widgets") else {
-            preconditionFailure("The app bundles the skill's examples folder")
-        }
-        do {
-            return try await load(from: folder, at: date)
-        } catch {
-            preconditionFailure("examples/widgets/\(error)")
-        }
-    }
-
     @concurrent static func load(from folder: URL, at date: Date) async throws -> [WidgetExample] {
         try folder.examples { try WidgetExample(file: $0, at: date) }
     }

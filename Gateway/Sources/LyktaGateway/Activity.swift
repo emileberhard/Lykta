@@ -108,6 +108,15 @@ struct Press: Sendable {
 struct Activity: Sendable {
     enum Phase: String, Encodable, Sendable {
         case starting, live, ending, ended
+
+        var pushEvent: String {
+            switch self {
+            case .starting: "push.start"
+            case .live: "push.update"
+            case .ending: "push.end"
+            case .ended: "push.deleteChannel"
+            }
+        }
     }
 
     let id: UUID

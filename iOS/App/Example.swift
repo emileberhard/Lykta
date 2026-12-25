@@ -9,17 +9,6 @@ nonisolated struct Example: Identifiable, Sendable {
     let preview: LyktaActivity.ContentState
     private let fields: [String: JSONValue]
 
-    @concurrent static func bundled(at date: Date) async -> [Example] {
-        guard let folder = Bundle.main.url(forResource: "examples", withExtension: nil) else {
-            preconditionFailure("The app bundles the skill's examples folder")
-        }
-        do {
-            return try await load(from: folder, at: date)
-        } catch {
-            preconditionFailure("examples/\(error)")
-        }
-    }
-
     @concurrent static func load(from folder: URL, at date: Date) async throws -> [Example] {
         try folder.examples { try Example(file: $0, at: date) }
     }
