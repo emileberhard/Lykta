@@ -135,44 +135,38 @@ actor Store {
         let result = try db.transaction {
             let previous = try db.query("SELECT bundle_instance FROM devices WHERE id = ?", device.id).first?
                 .optionalText("bundle_instance", as: UUID.init(uuidString:))
-            try db.run("UPDATE devices SET push_token = COALESCE(?, push_token), app_version = ?, layout_version = ?, bundle_instance = ? WHERE id = ?",
-                       report.pushToStartToken, report.appVersion, report.layoutVersion?.description, report.bundleInstance, device.id)
-            if let notifications = report.notifications {
-                try db.run("UPDATE devices SET notification_authorization = ?, alert_style = ? WHERE id = ?",
-                           notifications.authorization, notifications.alertStyle, device.id)
-                switch notifications.registration {
-                case .pending:
-                    break
-                case let .registered(token):
-                    try db.run("UPDATE devices SET notification_token = ?, notification_error = NULL WHERE id = ?", token, device.id)
-                case let .failed(error):
-                    try db.run("UPDATE devices SET notification_error = ? WHERE id = ?", error, device.id)
-                }
-            } else {
-                try db.run("""
-                    UPDATE devices SET notification_authorization = NULL, alert_style = NULL, notification_token = NULL, notification_error = NULL WHERE id = ?
-                    """, device.id)
+            let notifications = report.notifications
+            try db.run("""
+                UPDATE devices SET push_token = COALESCE(?, push_token), app_version = ?, layout_version = ?, bundle_instance = ?,
+                  notification_authorization = ?, alert_style = ? WHERE id = ?
+                """, report.pushToStartToken, report.appVersion, report.layoutVersion?.description, report.bundleInstance,
+                       notifications?.authorization, notifications?.alertStyle, device.id)
+            switch notifications?.registration {
+            case .pending: break
+            case let .registered(token):
+                try db.run("UPDATE devices SET notification_token = ?, notification_error = NULL WHERE id = ?", token, device.id)
+            case let .failed(error):
+                try db.run("UPDATE devices SET notification_error = ? WHERE id = ?", error, device.id)
+            case nil:
+                try db.run("UPDATE devices SET notification_token = NULL, notification_error = NULL WHERE id = ?", device.id)
             }
-            let reported = Set(report.activities.map(\.id))
+            let reported = Self.text(.array(report.activities.map { .string($0.id.uuidString) }))
             let isNewInstall = previous != nil && previous != report.bundleInstance
             var abandoned: [JSONValue] = []
             if isNewInstall {
-                for row in try db.query("SELECT id FROM activities WHERE device_id = ? AND phase != 'ended'", device.id) {
-                    let id = try row.text("id", as: UUID.init(uuidString:))
-                    guard !reported.contains(id) else { continue }
-                    try db.run("UPDATE activities SET phase = 'ended', ended_at = ?, error = 'The app was reinstalled or updated.' WHERE id = ?", now, id)
-                    abandoned.append(.string(id.uuidString))
-                }
+                abandoned = try db.query("""
+                    UPDATE activities SET phase = 'ended', ended_at = ?, error = 'The app was reinstalled or updated.'
+                      WHERE device_id = ? AND phase != 'ended' AND id NOT IN (SELECT value FROM json_each(?)) RETURNING id
+                    """, now, device.id, reported).map { .string(try $0.text("id", as: UUID.init(uuidString:)).uuidString) }
             }
             var tombstones: [UUID] = []
             for observed in report.activities {
-                guard let phase = try db.query("SELECT phase FROM activities WHERE id = ? AND device_id = ?", observed.id, device.id).first?
-                    .text("phase", as: Activity.Phase.init(rawValue:)) else { continue }
                 let gone = [.ended, .dismissed].contains(observed.state)
-                try db.run("""
+                let phase = try db.query("""
                     UPDATE activities SET device_state = ?, phase = CASE WHEN ? THEN 'ended' ELSE phase END,
-                      ended_at = CASE WHEN ? THEN COALESCE(ended_at, ?) ELSE ended_at END WHERE id = ?
-                    """, observed.state, gone, gone, now, observed.id)
+                      ended_at = CASE WHEN ? THEN COALESCE(ended_at, ?) ELSE ended_at END WHERE id = ? AND device_id = ?
+                      RETURNING phase
+                    """, observed.state, gone, gone, now, observed.id, device.id).first?.text("phase", as: Activity.Phase.init(rawValue:))
                 if phase == .ended, !gone { tombstones.append(observed.id) }
             }
             let token = Self.describe(report.pushToStartToken, previous: device.pushToken)
@@ -182,7 +176,7 @@ actor Store {
                 "install": .string(report.bundleInstance.uuidString),
                 "newInstall": .bool(isNewInstall),
                 "pushToStartToken": .string(token),
-                "notifications": report.notifications.map { settings in
+                "notifications": notifications.map { settings in
                     var detail: [String: JSONValue] = [
                         "authorization": .string(settings.authorization.rawValue), "alertStyle": .string(settings.alertStyle.rawValue),
                         "token": .string(Self.describe(settings.token, previous: device.notifications?.token)),
@@ -194,8 +188,7 @@ actor Store {
                 "endedByReinstall": .array(abandoned),
                 "toldToEnd": .array(tombstones.map { .string($0.uuidString) }),
             ])
-            let times = try db.query("SELECT * FROM activities WHERE device_id = ? AND id IN (SELECT value FROM json_each(?))", device.id,
-                                     String(decoding: try JSONEncoder().encode(report.activities.map(\.id.uuidString)), as: UTF8.self))
+            let times = try db.query("SELECT * FROM activities WHERE device_id = ? AND id IN (SELECT value FROM json_each(?))", device.id, reported)
                 .map { Self.times(of: try Activity($0)) }
             return SyncResult(end: tombstones, activities: times)
         }
@@ -739,8 +732,7 @@ actor Store {
             let layout = previous.layout
             var detail: [String: JSONValue] = ["name": .string(activity.name.rawValue), "action": .string(action.id.uuidString)]
             let data = try JSONValue(stored: activity.data)
-            let changed = try press(action, on: device, changing: data, buttons: layout?.buttons ?? [:], toggles: layout?.toggles ?? [:], now: now, detail: &detail)
-            try db.run("UPDATE activities SET tapped_at = ? WHERE id = ?", now, activity.id)
+            let (changed, sequence) = try press(action, on: device, changing: data, buttons: layout?.buttons ?? [:], toggles: layout?.toggles ?? [:], now: now, detail: &detail)
             var pressed: (activity: Activity, press: Press)?
             var fingerprint = previous.fingerprint
             if changed != data {
@@ -752,15 +744,16 @@ actor Store {
                 try Self.admit(state, on: device)
                 let press = Press(from: previous.fingerprint, arrival: now, stamp: max(arrival, Double(activity.lastSentAt), activity.answerAt) + 0.001)
                 let applied = Version(leading: device.appVersion).map { $0 >= Self.everyAnswerApplied } ?? false
-                try db.run("""
-                    UPDATE activities SET data = ?, content = ?, revision = revision + 1, answer_at = ?, held_until = ?, updated_at = ? WHERE id = ?
-                    """, Self.text(changed), Self.encoded(state), press.stamp, applied ? now + Self.tapAnswerHold : 0, now, activity.id)
-                let updated = try self.activity(activity.id)
+                let updated = try Activity(db.query("""
+                    UPDATE activities SET data = ?, content = ?, revision = revision + 1, answer_at = ?, held_until = ?, updated_at = ?, tapped_at = ?
+                      WHERE id = ? RETURNING *
+                    """, Self.text(changed), Self.encoded(state), press.stamp, applied ? now + Self.tapAnswerHold : 0, now, now, activity.id)[0])
                 _ = try Self.measure(updated, contentState: state, filled: filled, on: device, now: now)
                 fingerprint = state.fingerprint
                 pressed = (updated, press)
+            } else {
+                try db.run("UPDATE activities SET tapped_at = ? WHERE id = ?", now, activity.id)
             }
-            let sequence = try db.query("SELECT seq FROM actions WHERE id = ?", action.id)[0].integer("seq")
             let elapsed = started.duration(to: .now).components
             detail["seq"] = .number(Double(sequence))
             detail["ms"] = .number(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
@@ -812,10 +805,6 @@ actor Store {
             return incoming != stored
         }
         return (merged, kept.sorted())
-    }
-
-    private static func actionPaths(_ paths: [String]) -> String {
-        text(.array(paths.map(JSONValue.string)))
     }
 
     func latestAction(_ device: Device) throws -> Int64 {
@@ -1152,12 +1141,11 @@ actor Store {
     }
 
     private func end(_ activity: Activity, dismissAt: Int?, now: Int, _ detail: [String: JSONValue]) throws -> Activity {
-        try db.run("""
+        let ended = try Activity(db.query("""
             UPDATE activities SET phase = CASE WHEN phase = 'starting' AND in_flight = 0 THEN 'ended' ELSE 'ending' END,
               ended_at = CASE WHEN phase = 'starting' AND in_flight = 0 THEN ? END, dismiss_at = ?, retry_at = 0, failures = 0
-              WHERE id = ?
-            """, now, dismissAt, activity.id)
-        let ended = try self.activity(activity.id)
+              WHERE id = ? RETURNING *
+            """, now, dismissAt, activity.id)[0])
         try record("activity.end", device: ended.deviceID, activity: ended.id,
                    detail.merging(["name": .string(ended.name.rawValue), "phase": .string(ended.phase.rawValue)]) { $1 })
         return ended
@@ -1367,7 +1355,7 @@ extension Store {
     }
 
     private func press(_ action: Action, on device: Device, changing data: JSONValue, buttons: [String: Effects], toggles: [String: Bool], now: Int,
-                       detail: inout [String: JSONValue]) throws -> JSONValue {
+                       detail: inout [String: JSONValue]) throws -> (data: JSONValue, sequence: Int64) {
         let (surface, column, target) = switch action.target {
         case let .activity(id): ("activity", "activity_id", id)
         case let .widget(id): ("widget", "widget_id", id)
@@ -1375,19 +1363,19 @@ extension Store {
         switch action.input {
         case let .button(name):
             guard let effects = buttons[name] else { throw APIError(.conflict, "The \(surface) no longer shows the button \(name).") }
-            let changed = try Self.pressing { () throws(LayoutError) in try effects.applied(to: data, at: Date(timeIntervalSince1970: Double(now))) }
-            try db.run("INSERT INTO actions (id, device_id, \(column), button, at, paths) VALUES (?, ?, ?, ?, ?, ?)",
-                       action.id, device.id, target, name, now, Self.actionPaths(effects.paths))
+            let changed = try Self.pressing { () throws(LayoutError) in try effects.applied(to: data, at: Self.date(now)) }
+            let row = try db.query("INSERT INTO actions (id, device_id, \(column), button, at, paths) VALUES (?, ?, ?, ?, ?, ?) RETURNING seq",
+                                   action.id, device.id, target, name, now, Self.text(.array(effects.paths.map(JSONValue.string))))
             detail["button"] = .string(name)
-            return changed
+            return (changed, try row[0].integer("seq"))
         case let .toggle(path, isOn):
             guard toggles[path] != nil else { throw APIError(.conflict, "The \(surface) no longer shows the toggle \(path).") }
             let changed = try Self.pressing { () throws(LayoutError) in try data.replacing(path, with: .bool(isOn)) }
-            try db.run("INSERT INTO actions (id, device_id, \(column), toggle, is_on, at, paths) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                       action.id, device.id, target, path, isOn, now, Self.actionPaths([path]))
+            let row = try db.query("INSERT INTO actions (id, device_id, \(column), toggle, is_on, at, paths) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+                                   action.id, device.id, target, path, isOn, now, Self.text(.array([.string(path)])))
             detail["toggle"] = .string(path)
             detail["isOn"] = .bool(isOn)
-            return changed
+            return (changed, try row[0].integer("seq"))
         }
     }
 
@@ -1395,7 +1383,7 @@ extension Store {
         guard let widget = try widget(device.id, id: id) else { throw APIError(.notFound, "The widget has been deleted.") }
         let shown = try WidgetLayout(json: widget.content.json)
         var detail: [String: JSONValue] = ["widget": .string(id.uuidString), "name": .string(widget.name.rawValue)]
-        let changed = try press(action, on: device, changing: widget.data, buttons: shown.buttons, toggles: shown.toggles, now: now, detail: &detail)
+        let changed = try press(action, on: device, changing: widget.data, buttons: shown.buttons, toggles: shown.toggles, now: now, detail: &detail).data
         if changed != widget.data {
             let content: JSONValue
             let requirement: Layout.Requirement
