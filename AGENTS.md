@@ -329,90 +329,35 @@ run on an iPhone; compiling proves neither.
 
 ## Release
 
-Choose the version by what older installs can still do. A patch only fixes
-behavior; layouts and the API accept exactly what they did. A minor adds
-something, such as a layout feature or an API field, that older phones and
-agents may lack but nothing existing breaks. A major removes or changes
-something existing layouts, agents, phones or self-hosted gateways rely on. A
-release that adds a layout feature is therefore at least a minor.
+Tag the commit that a push to `main` ended on. Use an annotated
+`MAJOR.MINOR.PATCH` higher than every previous version. A patch fixes existing
+behavior, a minor adds compatible functionality and a major changes what an
+installed phone, agent or self-hoster relies on. New layout features require
+an `X.Y.0` tag matching their new rows in `Layout.introduced`.
 
-Push an annotated version tag, such as `0.2.0`, with nonempty release notes on
-a commit that was pushed to `main`; `.github/workflows/release.yml` runs on
-every tag and rejects invalid ones before credentials become available. It
-does the rest, gateway first:
+Write the tag message as a Markdown list of user-visible changes since the
+previous version, one short sentence each, without a heading or introduction.
+It becomes the GitHub release notes, What to Test and What's New verbatim.
 
-1. `tag` checks that the tag is annotated plain SemVer, has release notes,
-   is the newest version and is on `main`, and runs
-   `scripts/check-feature-table` (rows newer than the previous release must
-   equal the tag, which must then be `X.Y.0`). `admit` then waits for `main`'s
-   CI run on the same commit, without running the tests again. Missing CI fails
-   after two minutes; running CI has a 35-minute bound. `gateway-build` and the
-   archive start beside it; nothing is published before it passes.
-2. `numbers` reserves a build number higher than every build
-   and pending upload. The serialized `testflight` job uploads a new build
-   at or above it once the gateway job has succeeded, beside any older build of the same version. If an earlier
-   attempt started the separate `Upload to TestFlight` step, it waits up to
-   15 minutes for that attempt's build at or above the reservation, then fails
-   rather than upload again; that build skips archiving, signing and uploading. A new one builds
-   an archive with the tag as its version and that exact build number on a
-   hosted runner without certificates. `scripts/sign-bundles` signs embedded
-   frameworks deepest first, then every bundle ad hoc with the entitlements
-   in `iOS/Config/entitlements.json`,
-   because the export keeps only the capabilities the archive's signatures
-   request. The map must cover exactly the app and both extensions.
-3. `gateway-build` builds the tag's binary without credentials. After
-   admission the GitHub-hosted `gateway` job attests that binary,
-   attaches both to a draft GitHub prerelease and then publishes it, because
-   the repository's releases are immutable: a published release takes no new
-   assets and its tag can never be reused. The VPS pulls the highest release
-   with both assets, verifies the exact tagged workflow identity and digest,
-   and deploys with a database backup and schema-safe rollback. The job reports
-   `lykta-gateway/<version>` on the admitted commit and waits for public health.
-4. `scripts/wait-for-gateway` checks both that result and the public endpoint.
-   A reported failure stops immediately; a missing receipt or a completed
-   deploy without a compatible public version fails after about a minute.
-   A pending deploy has a 30-minute bound. Meanwhile `testflight`
-   exports the archive once through Xcode's cloud signing with the `testflight`
-   environment's App Store Connect key without renumbering and fails unless every
-   bundle carries the tag and build number, every mapped bundle claims its
-   entitlements file with the production push environment and every framework has
-   an Apple Distribution signature. Only once the gateway job has succeeded and
-   `https://$LYKTA_GATEWAY_HOST/v1/version` reports the tag or newer does it
-   upload that same file. Both following App Store Connect jobs
-   receive that build number and select only that upload, including on retries.
-5. After TestFlight succeeds the GitHub prerelease becomes a full release,
-   titled with the bare version, and its notes are the
-   annotated tag's message verbatim: a Markdown list of user-visible changes
-   since the previous version, one short sentence per item, with no heading or
-   intro line. It is marked Latest only while its tag is the newest version.
-6. After the upload, `testflight-review` runs `scripts/app-store-connect
-   testflight`. Once App Store Connect has processed the build, it sets the
-   build's What to Test to the tag message, copies the newest App Store
-   version's review notes to TestFlight's, adds the build to every external
-   group, such as the public link's, and submits it for TestFlight review.
-   Without an external group it stops after setting What to Test.
-   When App Store Connect rejects the upload, it fails with Apple's errors.
-7. After admission, `screenshots` composes the screenshots without credentials.
-   Alongside the review job, `app-store` takes them and runs
-   `scripts/app-store-connect app-store`. Once the build is processed, it
-   takes an older version out of an unsent review submission, renames
-   the App Store version that is still editable to the tag or creates one,
-   with manual release, sets What's New to the tag message,
-   replaces the iPhone screenshots, deletes only the unplaced images this
-   release displaced or reserved, except those App Review has seen, which
-   Apple keeps, attaches the build and submits the version for App Review,
-   resolving its rejected item. A rerun resumes a draft that already carries
-   the tag and build. When the tag's own version is already in review, or an
-   older version waits for or is in App Review or waits for release, this job
-   succeeds with a notice and leaves that version alone: withdrawing it would
-   restart its review, and App Store Connect creates no new version until it
-   is released. Rerun the job once that version is released; the maintainer's
-   `app-store-release` automation does so.
+The [release workflow](.github/workflows/release.yml) owns the stages.
+Read the [release decisions](docs/architecture.md#release) before changing them.
 
-CI and releases select the Xcode pinned in `.xcode-version`; builds use only
-committed package resolutions. CI also checks the release tools on Linux.
-Rerun a transiently failed job from the tag's own run only while it is still
-the newest version. A code fix ships as the next patch, never by moving a tag.
+1. Validate the tag and feature table before granting credentials. Build the
+   gateway and archive alongside CI on the tagged commit. Missing CI fails
+   after two minutes, running CI after 35. Publish nothing until it passes.
+2. Attach the gateway and its attestation before publishing the immutable
+   prerelease. The VPS verifies both, backs up SQLite and keeps the previous
+   binary for rollback. Require a successful gateway job and a public
+   `/v1/version` at least as new as the tag before uploading the checked IPA.
+3. If an upload started, wait for that build instead of uploading again.
+   Select the exact uploaded build for both reviews. TestFlight success promotes the GitHub release, marked Latest
+   only if still newest. Without external groups, skip beta review.
+4. Submit for App Review with manual release. Never withdraw a version
+   waiting for review, in review or awaiting release. After the older version
+   ships, the maintainer's automation reruns `app-store`.
+
+For a transient failure, rerun failed jobs in the original run only while
+the tag is newest. Never move a tag. Ship a code fix as the next patch.
 
 ## VPS gateway and host watchdog
 

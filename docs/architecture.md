@@ -916,6 +916,8 @@ the only package the app links; `Gateway` adds SwiftNIO, swift-certificates
 for App Attest and, on Linux, swift-crypto. The app's project in `iOS` uses Xcode's JSON project format directly
 instead of a generator.
 
+### Release
+
 **Release admission owns credential access.** The public tag workflow rejects
 invalid, lightweight, empty-note, older and off-main tags before a credentialed
 job starts, then reuses CI on that exact commit. Building inside the same job
@@ -933,17 +935,19 @@ above the reservation and skip archiving, signing and uploading, or wait up to
 15 minutes for Apple's list to show it, then fail rather than upload again. A lost upload acknowledgement must not create a duplicate;
 a failed entitlement check has not started the upload. The selector's command
 substitution propagates a failure before any build-number output is written.
-`entitlements.json` covers every app and extension, replacing the workflow's
-inline bundle list; the export must retain their claims. The gateway still
-deploys first and the phone upload waits for its reported version.
-The hosted gateway job publishes a prerelease with the gateway binary and its
-attestation, then reports `lykta-gateway/<version>` on the exact admitted commit.
-The VPS pulls it and verifies the tagged workflow identity and digest before
-installing. The app gate reads that receipt and the public gateway version; a
-receipt alone never admits an upload. TestFlight success promotes the GitHub
-prerelease to a full release.
-A pending build can take up to 30 minutes, while a missing result or a successful
-result without a compatible public gateway fails after about a minute.
+The exported app and extensions must all carry the tag and build number and
+retain the claims in `iOS/Config/entitlements.json`, including production push
+where applicable.
+
+**The public gateway must be ready before upload.** The gateway job posts
+`lykta-gateway/<version>` as pending on the admitted commit, publishes the
+binary and attestation, waits for public health and records its result.
+The VPS verifies the tagged workflow identity and digest before installing.
+TestFlight waits for the gateway job to succeed, then checks the public
+version again. While the public version is missing or too old,
+`scripts/wait-for-gateway` fails immediately on a failed deploy, allows a
+minute for a missing or completed result and up to 30 minutes for a pending
+deploy.
 The VPS retains the previous binary and backs up SQLite before a deploy; it
 never restores old state over writes the new gateway accepted.
 
@@ -959,7 +963,7 @@ only the release's unplaced reservations and displaced images. A whole-library
 sweep could delete another release's work.
 
 **A version in App Review keeps its place.** Each release submits its App
-Store version for review, released automatically on approval. While an older
+Store version for review with manual release after approval. While an older
 version waits for or is in App Review, or waits for release, the newer tag
 still ships its gateway, TestFlight build and GitHub release, and its
 `app-store` job succeeds with a notice; the maintainer's
@@ -972,6 +976,8 @@ submission still gives way to the newer tag, and only that version's own item
 is removed from it. App Review locks screenshots once a version is ready for
 review, so a rerun resumes a draft that already carries its tag and build
 instead of preparing it again.
+
+### Gateway operations
 
 **Credentials.** Each phone gets a device secret and an agent token, both 256
 random bits stored as SHA-256 hashes. Registration needs proof, so a script
