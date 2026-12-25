@@ -332,7 +332,7 @@ actor Store {
                     UPDATE activities SET title = ?, layout = ?, data = ?, content = ?, stale_after = ?, ends_at = ?, relevance = ?,
                       alert = COALESCE(?, alert), urgent = MAX(urgent, ?), held_until = ?, revision = revision + 1, updated_at = ? WHERE id = ?
                     """, title, Self.text(expandedLayout), Self.text(data), content, staleAfter, endsAt, relevance, alert, urgent,
-                           fresh || alert != nil ? 0 : current.heldUntil, now, id)
+                           fresh ? 0 : current.heldUntil, now, id)
             } else {
                 stored = try current.contentState()
             }
@@ -350,7 +350,7 @@ actor Store {
                   revision, delivery, created_at, updated_at) VALUES (?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?)
                 """, id, device.id, name, title, Self.text(expandedLayout), Self.text(data), content, staleAfter, endsAt, relevance, alert, now, now)
         }
-        let activity = try self.activity(id)
+        let activity = try self.activity(device, id: id)
         let size = try Self.measure(activity, contentState: stored, filled: filled, on: device, now: now)
         try record("activity.put", device: device.id, activity: id, [
             "name": .string(name.rawValue), "created": .bool(current == nil), "revision": .number(Double(activity.revision)),
@@ -374,8 +374,8 @@ actor Store {
     }
 
     func attempted(_ activity: Activity, now: Int) throws -> Bool {
-        try !db.query("""
-            SELECT 1 FROM activities WHERE id = ? AND in_flight = 0 AND (sent_revision >= ? OR phase = 'ended' OR retry_at > ?)
+        try db.query("""
+            SELECT 1 FROM activities WHERE id = ? AND (in_flight = 1 OR (sent_revision < ? AND phase != 'ended' AND retry_at <= ?))
             """, activity.id, activity.revision, now).isEmpty
     }
 
@@ -393,10 +393,7 @@ actor Store {
 
     func end(_ device: Device, id: UUID, now: Int) throws {
         let ended = try db.transaction {
-            guard let row = try db.query("SELECT * FROM activities WHERE id = ? AND device_id = ?", id, device.id).first else {
-                throw APIError(.notFound, "No activity has the id \(id).")
-            }
-            let activity = try Activity(row)
+            let activity = try self.activity(device, id: id)
             guard [.starting, .live].contains(activity.phase) else { return false }
             _ = try end(activity, dismissAt: now, now: now, ["dismissAfter": .number(0)])
             return true
@@ -413,7 +410,7 @@ actor Store {
     }
 
     func detail(_ device: Device, id: UUID) throws -> ActivityDetail {
-        try detail(device, of: try activity(id))
+        try detail(device, of: try activity(device, id: id))
     }
 
     private func detail(_ device: Device, of activity: Activity) throws -> ActivityDetail {
@@ -952,7 +949,7 @@ actor Store {
                 SELECT a.*, d.environment, d.push_token, d.moved_push_token_hash, d.layout_version FROM activities a JOIN devices d ON d.id = a.device_id
                 WHERE (a.phase != 'ended' OR a.channel IS NOT NULL) AND a.in_flight = 0 AND a.retry_at <= ?1 AND (
                   (a.phase = 'starting' AND d.push_token IS NOT NULL)
-                  OR (a.phase = 'live' AND a.revision > a.sent_revision AND a.last_sent_at < ?1 AND a.answer_at < ?1 AND a.held_until <= ?1)
+                  OR (a.phase = 'live' AND a.revision > a.sent_revision AND a.last_sent_at < ?1 AND a.answer_at < ?1 AND (a.alert IS NOT NULL OR a.held_until <= ?1))
                   OR (a.phase = 'ending' AND a.last_sent_at < ?1 AND a.answer_at < ?1)
                   OR (a.phase = 'ended' AND a.ended_at <= ?1 - 300))
                 ORDER BY a.retry_at, a.last_sent_at LIMIT ?2
@@ -1062,8 +1059,8 @@ actor Store {
             case let (_, .retry(error, throttled)):
                 try db.run("""
                     UPDATE activities SET retry_at = ?, failures = CASE WHEN ? THEN 1 ELSE failures + 1 END, delivery = ?, error = ?,
-                      alert = COALESCE(alert, ?) WHERE id = ?
-                    """, now + Self.retryDelay(after: failures), throttlingEnded, throttled ? DeliveryState.throttled : .pending, error, alert, id)
+                      alert = COALESCE(alert, ?) WHERE id = ? AND phase = ?
+                    """, now + Self.retryDelay(after: failures), throttlingEnded, throttled ? DeliveryState.throttled : .pending, error, alert, id, phase)
             case (.ended, _):
                 try db.run("UPDATE activities SET channel = NULL WHERE id = ?", id)
             case (.starting, .accepted):
@@ -1206,8 +1203,11 @@ actor Store {
             .first.map(Activity.init)
     }
 
-    private func activity(_ id: UUID) throws -> Activity {
-        try Activity(db.query("SELECT * FROM activities WHERE id = ?", id)[0])
+    private func activity(_ device: Device, id: UUID) throws -> Activity {
+        guard let row = try db.query("SELECT * FROM activities WHERE id = ? AND device_id = ?", id, device.id).first else {
+            throw APIError(.notFound, "No activity has the id \(id).")
+        }
+        return try Activity(row)
     }
 
     private func count(_ rows: [Row]) throws -> Int {
@@ -1416,7 +1416,12 @@ extension Store {
 
     func widgetDetail(_ device: Device, name: Name, now: Int) throws -> WidgetDetail {
         guard let widget = try widget(device, name: name) else { throw APIError(.notFound, "No widget has the name \(name).") }
-        return try WidgetDetail(status: widgetStatus(widget, device: device, now: now), layout: widget.layout, data: widget.data)
+        return try widgetDetail(widget, device: device, now: now)
+    }
+
+    func widgetDetail(_ device: Device, id: UUID, now: Int) throws -> WidgetDetail {
+        guard let widget = try widget(device.id, id: id) else { throw APIError(.notFound, "The widget has been deleted.") }
+        return try widgetDetail(widget, device: device, now: now)
     }
 
     private func widgetPlaces(_ device: UUID) throws -> [Row] {
@@ -1432,9 +1437,10 @@ extension Store {
         return phone
     }
 
-    private func widgetStatus(_ widget: Widget, device: Device, now: Int) throws -> WidgetStatus {
+    private func widgetDetail(_ widget: Widget, device: Device, now: Int) throws -> WidgetDetail {
         let places = try db.query("SELECT * FROM widget_places WHERE widget_id = ? ORDER BY family", widget.id)
-        return try Self.widgetStatus(widget, device: device, phone: widgetPhone(device.id), places: places, now: now)
+        let status = try Self.widgetStatus(widget, device: device, phone: widgetPhone(device.id), places: places, now: now)
+        return WidgetDetail(status: status, layout: widget.layout, data: widget.data)
     }
 
     private static func widgetStatus(_ widget: Widget, device: Device, phone: Row, places: [Row], now: Int) throws -> WidgetStatus {
@@ -1477,8 +1483,7 @@ extension Store {
     }
 
     func widgetAttempted(_ device: Device, id: UUID, deadline: Int, now: Int) throws -> Bool {
-        guard let widget = try widget(device.id, id: id) else { return true }
-        let status = try widgetStatus(widget, device: device, now: now)
+        let status = try widgetDetail(device, id: id, now: now).status
         return [.fetched, .notPlaced, .failed].contains(status.delivery) || status.nextPush.map { $0.timeIntervalSince1970 > Double(deadline) } == true
     }
 
