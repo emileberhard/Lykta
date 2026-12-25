@@ -8,12 +8,9 @@ permissions:
   contents: read
 
 jobs:
-  admit:
+  tag:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    permissions:
-      actions: read
-      contents: read
+    timeout-minutes: 5
     env:
       VERSION: ${{ github.ref_name }}
     steps:
@@ -35,6 +32,13 @@ jobs:
       - name: Check that new layout features ship in this minor release
         run: scripts/check-feature-table "$VERSION"
 
+  admit:
+    needs: tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      actions: read
+    steps:
       - name: Wait for CI to pass on this commit
         timeout-minutes: 35
         env:
@@ -53,8 +57,29 @@ jobs:
             sleep 10
           done
 
+  gateway-build:
+    needs: tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the Linux gateway
+        run: |
+          docker build --target build --build-arg JOBS=4 -t lykta-gateway-release .
+          container=$(docker create lykta-gateway-release)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/local/bin/lykta-gateway" "$RUNNER_TEMP/lykta-gateway-linux-amd64"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lykta-gateway-linux-amd64
+          path: ${{ runner.temp }}/lykta-gateway-linux-amd64
+          if-no-files-found: error
+          retention-days: 30
+
   gateway:
-    needs: admit
+    needs: [admit, gateway-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -71,13 +96,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Mark gateway deployment pending
-        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context="lykta-gateway/$VERSION" -f description='Building the gateway release'
-      - name: Build the Linux gateway
-        run: |
-          docker build --target build --build-arg JOBS=4 -t lykta-gateway-release .
-          container=$(docker create lykta-gateway-release)
-          trap 'docker rm "$container" >/dev/null' EXIT
-          docker cp "$container:/usr/local/bin/lykta-gateway" "$RUNNER_TEMP/lykta-gateway-linux-amd64"
+        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context="lykta-gateway/$VERSION" -f description='Publishing the gateway release'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lykta-gateway-linux-amd64
+          path: ${{ runner.temp }}
       - name: Attest the gateway binary
         id: attestation
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -117,7 +140,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context="lykta-gateway/$VERSION" -f description="Gateway deploy $state"
 
   numbers:
-    needs: admit
+    needs: tag
     runs-on: ubuntu-24.04
     environment: testflight
     timeout-minutes: 10
@@ -146,7 +169,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
 
   testflight:
-    needs: [admit, numbers, gateway]
+    needs: numbers
     runs-on: xcode-27
     environment: testflight
     concurrency: testflight
@@ -223,6 +246,37 @@ jobs:
           app="$RUNNER_TEMP/Lykta.xcarchive/Products/Applications/Lykta.app"
           scripts/sign-bundles sign "$app"
 
+      - name: Export and check the entitlements
+        if: steps.build.outputs.uploaded != 'true'
+        env:
+          BUILD_NUMBER: ${{ steps.build.outputs.number }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          LYKTA_BUNDLE_ID: ${{ vars.LYKTA_BUNDLE_ID }}
+        run: |
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Lykta.xcarchive" -exportPath "$RUNNER_TEMP/export" \
+            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
+            -exportOptionsPlist iOS/Config/ExportOptions.plist -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+          unzip -q "$RUNNER_TEMP/export/Lykta.ipa" -d "$RUNNER_TEMP/check"
+          app="$RUNNER_TEMP/check/Payload/Lykta.app"
+          scripts/sign-bundles check "$app"
+          for info in "$app/Info.plist" "$app"/PlugIns/*.appex/Info.plist; do
+            shipped="$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")"
+            [[ $shipped == "$VERSION $BUILD_NUMBER" ]] || { echo "::error::$info carries $shipped instead of $VERSION $BUILD_NUMBER."; exit 1; }
+          done
+
+      - name: Wait for green CI and the gateway release
+        timeout-minutes: 45
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          until conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
+            --jq '.jobs[] | select(.name == "gateway") | .conclusion // ""') && [[ -n $conclusion ]]; do
+            sleep 10
+          done
+          [[ $conclusion == success ]] || { echo "::error::The gateway job ended $conclusion, so nothing is uploaded."; exit 1; }
+
       - name: Wait for the production gateway to run this version
         timeout-minutes: 31
         env:
@@ -230,31 +284,14 @@ jobs:
           LYKTA_GATEWAY_HOST: ${{ vars.LYKTA_GATEWAY_HOST }}
         run: scripts/wait-for-gateway
 
-      - name: Check the entitlements
-        if: steps.build.outputs.uploaded != 'true'
-        env:
-          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          LYKTA_BUNDLE_ID: ${{ vars.LYKTA_BUNDLE_ID }}
-        run: |
-          plutil -replace destination -string export -o "$RUNNER_TEMP/check.plist" iOS/Config/ExportOptions.plist
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Lykta.xcarchive" -exportPath "$RUNNER_TEMP/check" \
-            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
-            -exportOptionsPlist "$RUNNER_TEMP/check.plist" -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
-          unzip -q "$RUNNER_TEMP/check/Lykta.ipa" -d "$RUNNER_TEMP/check"
-          scripts/sign-bundles check "$RUNNER_TEMP/check/Payload/Lykta.app"
-
       - name: Upload to TestFlight
         if: steps.build.outputs.uploaded != 'true'
         env:
           KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Lykta.xcarchive" -exportPath "$RUNNER_TEMP/upload" \
-            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
-            -exportOptionsPlist iOS/Config/ExportOptions.plist -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+          xcrun altool --upload-app --type ios --file "$RUNNER_TEMP/export/Lykta.ipa" \
+            --api-key "$KEY_ID" --api-issuer "$ISSUER_ID" --p8-file-path "$RUNNER_TEMP/AuthKey.p8"
 
   testflight-review:
     needs: testflight
@@ -284,9 +321,30 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag" --jq .message > "$RUNNER_TEMP/notes.md"
           scripts/app-store-connect testflight "$VERSION" "$BUILD_NUMBER" "$RUNNER_TEMP/notes.md"
 
-  app-store:
-    needs: testflight
+  screenshots:
+    needs: admit
     runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: scripts/select-xcode
+
+      - run: scripts/screenshots
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-store-screenshots
+          path: .local/screenshots
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  app-store:
+    needs: [testflight, screenshots]
+    runs-on: ubuntu-24.04
     environment: testflight
     concurrency: app-store
     timeout-minutes: 60
@@ -298,10 +356,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - run: scripts/select-xcode
-
-      - name: Compose the screenshots
-        run: scripts/screenshots
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-store-screenshots
+          path: .local/screenshots
 
       - name: Prepare the App Store version
         env:
