@@ -307,16 +307,10 @@ actor Store {
             throw APIError(.invalidRequest, "Starting an activity needs a title and a layout.")
         }
         let currentData = try current.map { try JSONValue(stored: $0.data) }
-        var data = request.data ?? currentData ?? .object([:])
-        for (path, offset) in request.now ?? [:] {
-            do { data = try data.setting(path, to: .number(Double(now) + offset)) }
-            catch { throw APIError(.invalidRequest, "now: \(error)") }
-        }
-        let kept: [String]
+        var data = try Self.setting(request.now, in: request.data ?? currentData ?? .object([:]), at: now, field: "now")
+        var kept: [String] = []
         if let current, let currentData, let cursor = request.cursor {
             (data, kept) = try keeping(data, from: currentData, for: .activity(current.id), on: device, after: cursor)
-        } else {
-            kept = []
         }
         let prepared = try expanding(layout, on: device) { saved throws(LayoutError) in try PreparedParts(layout, saved: saved, for: .activity) }
         let expandedLayout = prepared.value
@@ -745,22 +739,7 @@ actor Store {
             let layout = previous.layout
             var detail: [String: JSONValue] = ["name": .string(activity.name.rawValue), "action": .string(action.id.uuidString)]
             let data = try JSONValue(stored: activity.data)
-            let changed: JSONValue
-            switch action.input {
-            case let .button(name):
-                guard let effects = layout?.buttons[name] else { throw APIError(.conflict, "The activity no longer shows the button \(name).") }
-                changed = try Self.pressing { () throws(LayoutError) in try effects.applied(to: data, at: Date(timeIntervalSince1970: TimeInterval(now))) }
-                try db.run("INSERT INTO actions (id, device_id, activity_id, button, at, paths) VALUES (?, ?, ?, ?, ?, ?)",
-                           action.id, device.id, activity.id, name, now, Self.actionPaths(effects.paths))
-                detail["button"] = .string(name)
-            case let .toggle(path, isOn):
-                guard layout?.toggles[path] != nil else { throw APIError(.conflict, "The activity no longer shows the toggle \(path).") }
-                changed = try Self.pressing { () throws(LayoutError) in try data.replacing(path, with: .bool(isOn)) }
-                try db.run("INSERT INTO actions (id, device_id, activity_id, toggle, is_on, at, paths) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                           action.id, device.id, activity.id, path, isOn, now, Self.actionPaths([path]))
-                detail["toggle"] = .string(path)
-                detail["isOn"] = .bool(isOn)
-            }
+            let changed = try press(action, on: device, changing: data, buttons: layout?.buttons ?? [:], toggles: layout?.toggles ?? [:], now: now, detail: &detail)
             try db.run("UPDATE activities SET tapped_at = ? WHERE id = ?", now, activity.id)
             var pressed: (activity: Activity, press: Press)?
             var fingerprint = previous.fingerprint
@@ -805,6 +784,15 @@ actor Store {
             try record("actions.read", device: device.id, activity: nil, ["count": .number(Double(actions.count)), "cursor": .number(Double(last.seq))])
         }
         return actions
+    }
+
+    private static func setting(_ offsets: [String: Double]?, in data: JSONValue, at now: Int, field: String) throws(APIError) -> JSONValue {
+        var data = data
+        for (path, offset) in offsets ?? [:] {
+            do { data = try data.setting(path, to: .number(Double(now) + offset)) }
+            catch { throw APIError(.invalidRequest, "\(field): \(error)") }
+        }
+        return data
     }
 
     private func keeping(_ data: JSONValue, from current: JSONValue, for target: Action.Target, on device: Device, after cursor: Int64) throws
@@ -1030,18 +1018,9 @@ actor Store {
     }
 
     private func finish(_ job: NotificationJob, _ attempt: Attempt, now: Int) throws {
-        let (result, error): (String, String?) = switch attempt.outcome {
-        case .accepted: ("accepted", nil)
-        case let .retry(error, throttled): (throttled ? "throttled" : "retry", error)
-        case let .failed(error, _): ("failed", error)
-        case let .unknown(error): ("unknown", error)
-        case let .wrongEnvironment(error): ("wrongEnvironment", error)
-        case .channelGone: preconditionFailure("notification pushes use no channel")
-        }
         try db.transaction {
             guard let row = try db.query("SELECT failures FROM notifications WHERE id = ?", job.id).first else { return }
-            try record("push.notification", device: job.deviceID, activity: nil,
-                       attempt.detail.merging(["outcome": .string(result), "error": error.map(JSONValue.string) ?? .null]) { $1 })
+            try record("push.notification", device: job.deviceID, activity: nil, attempt.detail.merging(attempt.outcome.record) { $1 })
             try db.run("UPDATE notifications SET in_flight = 0 WHERE id = ?", job.id)
             switch attempt.outcome {
             case .accepted:
@@ -1052,7 +1031,7 @@ actor Store {
                 try db.run("""
                     UPDATE notifications SET state = 'queued', token_hash = NULL, retry_at = ?, failures = failures + 1, error = ?
                       WHERE id = ? AND state = 'sending'
-                    """, now + min(1 << min(Int(try row.integer("failures")) + 1, 9), 300), error, job.id)
+                    """, now + Self.retryDelay(after: Int(try row.integer("failures"))), error, job.id)
             case let .failed(error, clearsPushToken):
                 try db.run("UPDATE notifications SET state = 'failed', error = ? WHERE id = ? AND state = 'sending'", error, job.id)
                 if clearsPushToken, try !db.query("SELECT 1 FROM devices WHERE id = ? AND notification_token = ?", job.deviceID, job.token).isEmpty {
@@ -1089,23 +1068,14 @@ actor Store {
         let revision = job.activity.revision
         try db.transaction {
             guard try !db.query("SELECT 1 FROM activities WHERE id = ?", id).isEmpty else { return }
-            let (result, error): (String, String?) = switch outcome {
-            case .accepted: ("accepted", nil)
-            case let .retry(error, throttled): (throttled ? "throttled" : "retry", error)
-            case let .failed(error, _): ("failed", error)
-            case let .unknown(error): ("unknown", error)
-            case .channelGone: ("channelGone", nil)
-            case let .wrongEnvironment(error): ("wrongEnvironment", error)
-            }
-            try record("push.\(job.kind.rawValue)", device: job.activity.deviceID, activity: id,
-                       attempt.detail.merging(["outcome": .string(result), "error": error.map(JSONValue.string) ?? .null]) { $1 })
+            try record("push.\(job.kind.rawValue)", device: job.activity.deviceID, activity: id, attempt.detail.merging(outcome.record) { $1 })
             let alert = try job.activity.alert.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
             switch (job.kind, outcome) {
             case let (_, .retry(error, throttled)):
                 try db.run("""
                     UPDATE activities SET retry_at = ?, failures = CASE WHEN ? THEN 1 ELSE failures + 1 END, delivery = ?, error = ?,
                       alert = COALESCE(alert, ?) WHERE id = ?
-                    """, now + min(1 << min(failures + 1, 9), 300), throttlingEnded, throttled ? DeliveryState.throttled : .pending, error, alert, id)
+                    """, now + Self.retryDelay(after: failures), throttlingEnded, throttled ? DeliveryState.throttled : .pending, error, alert, id)
             case (.deleteChannel, _):
                 try db.run("UPDATE activities SET channel = NULL WHERE id = ?", id)
             case (.start, .accepted):
@@ -1148,6 +1118,10 @@ actor Store {
             }
             try db.run("UPDATE activities SET in_flight = 0 WHERE id = ?", id)
         }
+    }
+
+    private static func retryDelay(after failures: Int) -> Int {
+        min(1 << min(failures + 1, 9), 300)
     }
 
     private static func pressing<T>(_ change: () throws(LayoutError) -> T) throws(APIError) -> T {
@@ -1370,16 +1344,10 @@ extension Store {
         guard let title = request.title ?? current?.title, let template = request.layout ?? current?.layout else {
             throw APIError(.invalidRequest, "Creating a widget needs a title and a layout.")
         }
-        var data = request.data ?? current?.data ?? .object([:])
-        for (path, offset) in request.now ?? [:] {
-            do { data = try data.setting(path, to: .number(Double(now) + offset)) }
-            catch { throw APIError(.invalidRequest, "$.now: \(error)") }
-        }
-        let kept: [String]
+        var data = try Self.setting(request.now, in: request.data ?? current?.data ?? .object([:]), at: now, field: "$.now")
+        var kept: [String] = []
         if let current, let cursor = request.cursor {
             (data, kept) = try keeping(data, from: current.data, for: .widget(current.id), on: device, after: cursor)
-        } else {
-            kept = []
         }
         let prepared = try expanding(template, on: device) { saved throws(LayoutError) in try PreparedParts(template, saved: saved, for: .widget) }
         let (layout, content, requirement) = try Self.admitWidget(prepared, data: data, on: device)
@@ -1403,28 +1371,36 @@ extension Store {
         return (layout, content, requirement)
     }
 
+    private func press(_ action: Action, on device: Device, changing data: JSONValue, buttons: [String: Effects], toggles: [String: Bool], now: Int,
+                       detail: inout [String: JSONValue]) throws -> JSONValue {
+        let (surface, column, target) = switch action.target {
+        case let .activity(id): ("activity", "activity_id", id)
+        case let .widget(id): ("widget", "widget_id", id)
+        }
+        switch action.input {
+        case let .button(name):
+            guard let effects = buttons[name] else { throw APIError(.conflict, "The \(surface) no longer shows the button \(name).") }
+            let changed = try Self.pressing { () throws(LayoutError) in try effects.applied(to: data, at: Date(timeIntervalSince1970: Double(now))) }
+            try db.run("INSERT INTO actions (id, device_id, \(column), button, at, paths) VALUES (?, ?, ?, ?, ?, ?)",
+                       action.id, device.id, target, name, now, Self.actionPaths(effects.paths))
+            detail["button"] = .string(name)
+            return changed
+        case let .toggle(path, isOn):
+            guard toggles[path] != nil else { throw APIError(.conflict, "The \(surface) no longer shows the toggle \(path).") }
+            let changed = try Self.pressing { () throws(LayoutError) in try data.replacing(path, with: .bool(isOn)) }
+            try db.run("INSERT INTO actions (id, device_id, \(column), toggle, is_on, at, paths) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       action.id, device.id, target, path, isOn, now, Self.actionPaths([path]))
+            detail["toggle"] = .string(path)
+            detail["isOn"] = .bool(isOn)
+            return changed
+        }
+    }
+
     private func actOnWidget(_ device: Device, id: UUID, action: Action, now: Int) throws {
         guard let widget = try widget(device, id: id) else { throw APIError(.notFound, "The widget has been deleted.") }
         let shown = try WidgetLayout(json: widget.content.json)
-        let changed: JSONValue
         var detail: [String: JSONValue] = ["widget": .string(id.uuidString), "name": .string(widget.name.rawValue)]
-        switch action.input {
-        case let .button(name):
-            guard let effects = shown.buttons[name] else { throw APIError(.conflict, "The widget no longer shows the button \(name).") }
-            changed = try Self.pressing { () throws(LayoutError) in
-                try effects.applied(to: widget.data, at: Date(timeIntervalSince1970: Double(now)))
-            }
-            try db.run("INSERT INTO actions (id, device_id, widget_id, button, at, paths) VALUES (?, ?, ?, ?, ?, ?)",
-                       action.id, device.id, id, name, now, Self.actionPaths(effects.paths))
-            detail["button"] = .string(name)
-        case let .toggle(path, isOn):
-            guard shown.toggles[path] != nil else { throw APIError(.conflict, "The widget no longer shows the toggle \(path).") }
-            changed = try Self.pressing { () throws(LayoutError) in try widget.data.replacing(path, with: .bool(isOn)) }
-            try db.run("INSERT INTO actions (id, device_id, widget_id, toggle, is_on, at, paths) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                       action.id, device.id, id, path, isOn, now, Self.actionPaths([path]))
-            detail["toggle"] = .string(path)
-            detail["isOn"] = .bool(isOn)
-        }
+        let changed = try press(action, on: device, changing: widget.data, buttons: shown.buttons, toggles: shown.toggles, now: now, detail: &detail)
         if changed != widget.data {
             let content: JSONValue
             let requirement: Layout.Requirement
@@ -1622,9 +1598,8 @@ extension Store {
                 try db.run("UPDATE widget_phones SET pushed_generation = ?, pushed_at = ?, failures = 0, retry_at = 0, error = NULL WHERE device_id = ?", job.generation, now, job.deviceID)
             case let .retry(message, _):
                 result = "retry"; error = message
-                let failures = Int(try row.integer("failures"))
-                let delay = min(1 << min(failures + 1, 9), 300)
-                try db.run("UPDATE widget_phones SET failures = failures + 1, retry_at = ?, error = ? WHERE device_id = ?", now + delay, message, job.deviceID)
+                try db.run("UPDATE widget_phones SET failures = failures + 1, retry_at = ?, error = ? WHERE device_id = ?",
+                           now + Self.retryDelay(after: Int(try row.integer("failures"))), message, job.deviceID)
             case let .unknown(message):
                 result = "unknown"; error = message
                 try db.run("UPDATE widget_phones SET failures = failures + 1, pushed_at = ?, retry_at = ?, error = ? WHERE device_id = ?",

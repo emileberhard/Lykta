@@ -228,10 +228,7 @@ struct DrawnAvatarTests {
     }
 
     private func deliver() async throws {
-        let delivery = Delivery(store: store, push: push, shutdown: Shutdown())
-        for job in try await store.claim(now: now, limit: 1) {
-            try await store.finish(job, try await delivery.send(job, now: now), now: now)
-        }
+        try await deliverClaimed(store, push, at: now, limit: 1)
     }
 
     private func pushed() throws -> NotificationPayload {

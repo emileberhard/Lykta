@@ -39,14 +39,7 @@ struct ExampleView: View {
             ActionButton(title: "Start Live Activity", systemImage: "platter.filled.bottom.and.arrow.down.iphone", working: "Starting…", done: "Sent") {
                 await model.show(example)
             }
-            .buttonStyle(.glassProminent)
-            .tint(.primary)
-            .foregroundStyle(Color(.systemBackground))
-            .controlSize(.large)
-            .buttonSizing(.flexible)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .disabled(!model.phase.isReady)
-            .padding(.horizontal)
+            .mainAction(isReady: model.phase.isReady)
         }
     }
 }

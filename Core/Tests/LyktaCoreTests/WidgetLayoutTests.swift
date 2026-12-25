@@ -105,10 +105,6 @@ struct WidgetLayoutTests {
         #expect(widget.features.allSatisfy { Layout.introduced[$0] != nil })
     }
 
-    private func json(_ text: String) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-    }
-
     private func decode(_ json: String) throws(LayoutError) -> WidgetLayout {
         try WidgetLayout(json: Array(json.utf8))
     }

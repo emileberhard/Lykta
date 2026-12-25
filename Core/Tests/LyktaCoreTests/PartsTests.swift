@@ -152,8 +152,4 @@ struct PartsTests {
     private func expanded(_ template: JSONValue) throws -> JSONValue {
         try PreparedParts(template, saved: [:], for: .activity).value
     }
-
-    private func json(_ text: String) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-    }
 }

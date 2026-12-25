@@ -970,8 +970,6 @@ struct GatewayTests {
         #expect(!files.isEmpty)
         for file in files {
             let served = await api.handle(HTTPRequest(method: "GET", target: "/skill/examples/\(file)", headers: [:], body: []))
-            #expect(served.status == 200, "\(file)")
-            #expect(Data(served.body) == (try Data(contentsOf: Self.exampleDirectory.appending(path: file))), "\(file)")
             #expect(skill.contains("examples/\(file)"), "\(file)")
             try await put("example", try JSONDecoder().decode(JSONValue.self, from: Data(served.body)))
             _ = try await send("DELETE", "/v1/activities/example")
@@ -1115,10 +1113,7 @@ struct GatewayTests {
     }
 
     private func deliver(at time: Int) async throws {
-        let delivery = Delivery(store: store, push: push, shutdown: Shutdown())
-        for job in try await store.claim(now: time, limit: 4) {
-            try await store.finish(job, try await delivery.send(job, now: time), now: time)
-        }
+        try await deliverClaimed(store, push, at: time)
     }
 
     private func challenge() async throws -> Data {

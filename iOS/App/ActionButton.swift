@@ -38,6 +38,16 @@ struct ActionButton: View {
 }
 
 extension View {
+    func mainAction(isReady: Bool) -> some View {
+        buttonStyle(.glassProminent)
+            .tint(.primary)
+            .foregroundStyle(Color(.systemBackground))
+            .controlSize(.large)
+            .buttonSizing(.flexible)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .disabled(!isReady)
+            .padding(.horizontal)
+    }
     func shown(_ isShown: Bool) -> some View {
         opacity(isShown ? 1 : 0)
             .accessibilityHidden(!isShown)

@@ -52,8 +52,4 @@ struct PackedNodeTests {
         let drawing = try #require(payload.drawing)
         #expect(throws: PackedNode.Failure.frame) { try drawing.node() }
     }
-
-    private func json(_ text: String) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-    }
 }

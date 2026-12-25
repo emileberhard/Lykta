@@ -31,14 +31,7 @@ struct WidgetExampleView: View {
             ActionButton(title: "Send Widget", systemImage: "square.and.arrow.up.on.square", working: "Sending…", done: "Sent") {
                 await model.send(example)
             }
-            .buttonStyle(.glassProminent)
-            .tint(.primary)
-            .foregroundStyle(Color(.systemBackground))
-            .controlSize(.large)
-            .buttonSizing(.flexible)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .disabled(!model.phase.isReady)
-            .padding(.horizontal)
+            .mainAction(isReady: model.phase.isReady)
         }
     }
 }

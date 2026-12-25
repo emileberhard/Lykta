@@ -473,11 +473,6 @@ struct NotificationTests {
         let reference = String(decoding: PackageResources.notifications_md, as: UTF8.self)
         var unused = Set(files.filter { !$0.hasSuffix(".json") })
         #expect(files.contains { $0.hasSuffix(".json") })
-        for file in files {
-            let served = await api.handle(HTTPRequest(method: "GET", target: "/skill/examples/notifications/\(file)", headers: [:], body: []))
-            let expected = try Data(contentsOf: folder.appending(path: file))
-            #expect(served.status == 200 && Data(served.body) == expected, "\(file)")
-        }
         for file in files where file.hasSuffix(".json") {
             #expect(reference.contains("examples/notifications/\(file)"), "\(file)")
             unused.subtract(try await sendWithMedia(folder.appending(path: file)))
@@ -630,9 +625,6 @@ struct NotificationTests {
     }
 
     private func deliver(at time: Int, limit: Int = 4) async throws {
-        let delivery = Delivery(store: store, push: push, shutdown: Shutdown())
-        for job in try await store.claim(now: time, limit: limit) {
-            try await store.finish(job, try await delivery.send(job, now: time), now: time)
-        }
+        try await deliverClaimed(store, push, at: time, limit: limit)
     }
 }

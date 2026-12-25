@@ -39,10 +39,6 @@ nonisolated struct WidgetQuery: EntityQuery {
     }
 
     func suggestedEntities() async throws -> [WidgetEntity] {
-        try await listed()
-    }
-
-    private func listed() async throws -> [WidgetEntity] {
         guard let gateway = GatewayClient.configured(timeout: 10), let credential = try KeychainItem.widget.load() else {
             throw AppError(status: nil, errorDescription: String(localized: "Open Lykta to connect it to your gateway."))
         }

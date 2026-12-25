@@ -118,7 +118,7 @@ struct RenderTests {
         await api.handle(HTTPRequest(method: method, target: path, headers: ["authorization": "Bearer \(Self.worker)"], body: body?.json ?? []))
     }
 
-    private static func register(_ api: API, store: Store, now: Int) async throws -> Credentials {
+    static func register(_ api: API, store: Store, now: Int) async throws -> Credentials {
         let registration = Registration(environment: .development, appVersion: Layout.version.description, proof: .invite(try await store.invite(now: now)))
         let credentials: Credentials = try await api.handle(HTTPRequest(method: "POST", target: "/v1/devices", headers: [:],
                                                                          body: Array(try JSONEncoder().encode(registration)))).decoded()

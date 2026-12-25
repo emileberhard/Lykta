@@ -21,14 +21,7 @@ nonisolated struct Example: Identifiable, Sendable {
     }
 
     @concurrent static func load(from folder: URL, at date: Date) async throws -> [Example] {
-        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { file in
-                do {
-                    return try Example(file: file, at: date)
-                } catch {
-                    throw LayoutError("\(file.lastPathComponent): \(error)")
-                }
-            }
+        try folder.examples { try Example(file: $0, at: date) }
     }
 
     private init(file: URL, at date: Date) throws {
@@ -48,5 +41,18 @@ nonisolated struct Example: Identifiable, Sendable {
 
     private static func data(_ data: JSONValue?, at date: Date) -> JSONValue {
         (data ?? .object([:])).movingExampleTimes(to: date)
+    }
+}
+
+extension URL {
+    nonisolated func examples<T>(_ read: (URL) throws -> T) throws -> [T] {
+        try FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { file in
+                do {
+                    return try read(file)
+                } catch {
+                    throw LayoutError("\(file.lastPathComponent): \(error)")
+                }
+            }
     }
 }

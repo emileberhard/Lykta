@@ -49,6 +49,18 @@ enum Outcome: Sendable {
     case unknown(String)
     case channelGone
     case wrongEnvironment(String)
+
+    var record: [String: JSONValue] {
+        let (name, error): (String, String?) = switch self {
+        case .accepted: ("accepted", nil)
+        case let .retry(error, throttled): (throttled ? "throttled" : "retry", error)
+        case let .failed(error, _): ("failed", error)
+        case let .unknown(error): ("unknown", error)
+        case .channelGone: ("channelGone", nil)
+        case let .wrongEnvironment(error): ("wrongEnvironment", error)
+        }
+        return ["outcome": .string(name), "error": error.map(JSONValue.string) ?? .null]
+    }
 }
 
 struct Attempt: Sendable {

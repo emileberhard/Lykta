@@ -14,14 +14,7 @@ struct SavedPartsTests {
         store = try Store(path: ":memory:")
         api = API(store: store, maximumDevices: 2, maximumLiveActivities: 2, environments: [.development],
                   enrolment: Enrolment(appID: AppAttestTests.appID), version: Version(9, 9, 9), shutdown: Shutdown(), renders: RenderQueue(workerTokenHash: nil))
-        let registration = Registration(environment: .development, appVersion: Layout.version.description,
-                                        proof: .invite(try await store.invite(now: now)))
-        credentials = try await api.handle(HTTPRequest(method: "POST", target: "/v1/devices", headers: [:],
-                                                       body: Array(try JSONEncoder().encode(registration)))).decoded()
-        let report: JSONValue = ["pushToStartToken": "abcdef", "appVersion": .string(Layout.version.description),
-                                 "layoutVersion": .string(Layout.version.description), "bundleInstance": .string(UUID().uuidString), "activities": .array([])]
-        #expect(await api.handle(HTTPRequest(method: "PUT", target: "/v1/device", headers: ["authorization": "Bearer \(credentials.deviceSecret)"],
-                                             body: report.json)).status == 200)
+        credentials = try await RenderTests.register(api, store: store, now: now)
     }
 
     @Test func savesListsReplacesAndDeletesPartsWithoutWaiting() async throws {
@@ -153,10 +146,7 @@ struct SavedPartsTests {
 
     @Test func anotherPhonesTokenCannotReadUseReplaceOrDeleteParts() async throws {
         _ = await send("PUT", "/v1/parts/private", "Private")
-        let registration = Registration(environment: .development, appVersion: Layout.version.description,
-                                        proof: .invite(try await store.invite(now: now)))
-        let other: Credentials = try await api.handle(HTTPRequest(method: "POST", target: "/v1/devices", headers: [:],
-                                                                  body: Array(try JSONEncoder().encode(registration)))).decoded()
+        let other = try await RenderTests.register(api, store: store, now: now)
         func otherSend(_ method: String, _ path: String, _ body: JSONValue?) async -> HTTPResponse {
             await api.handle(HTTPRequest(method: method, target: path, headers: ["authorization": "Bearer \(other.agentToken)"], body: body?.json ?? []))
         }
@@ -220,10 +210,7 @@ struct SavedPartsTests {
     }
 
     private func deliver(at time: Int? = nil) async throws {
-        let delivery = Delivery(store: store, push: push, shutdown: Shutdown())
-        for job in try await store.claim(now: time ?? now, limit: 4) {
-            try await store.finish(job, try await delivery.send(job, now: time ?? now), now: time ?? now)
-        }
+        try await deliverClaimed(store, push, at: time ?? now)
     }
 
     private func drawnText() async throws -> String {
