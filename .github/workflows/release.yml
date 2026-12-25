@@ -140,7 +140,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context="lykta-gateway/$VERSION" -f description="Gateway deploy $state"
 
   numbers:
-    needs: admit
+    needs: tag
     runs-on: ubuntu-24.04
     environment: testflight
     timeout-minutes: 10
@@ -267,7 +267,7 @@ jobs:
             [[ $shipped == "$VERSION $BUILD_NUMBER" ]] || { echo "::error::$info carries $shipped instead of $VERSION $BUILD_NUMBER."; exit 1; }
           done
 
-      - name: Wait for the gateway release
+      - name: Wait for green CI and the gateway release
         timeout-minutes: 45
         env:
           GH_TOKEN: ${{ github.token }}

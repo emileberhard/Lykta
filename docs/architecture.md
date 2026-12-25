@@ -917,9 +917,10 @@ for App Attest and, on Linux, swift-crypto. The app's project in `iOS` uses Xcod
 instead of a generator.
 
 **Release admission owns credential access.** The public tag workflow rejects
-invalid, lightweight, empty-note, older and off-main tags. Build number reservation
-and archiving wait for CI to pass on that exact commit. CI and releases use
-one `.xcode-version` pin and locked package inputs.
+invalid, lightweight, empty-note, older and off-main tags before a credentialed
+job starts, then reuses CI on that exact commit. Building inside the same job
+before its admission check would expose the later credentials to the earlier
+code. CI and releases use one `.xcode-version` pin and locked package inputs.
 
 **One exact upload per release job.** The `numbers` job reserves max+1 across
 processed builds and pending uploads once per run. The serialized TestFlight

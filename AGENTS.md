@@ -346,8 +346,9 @@ does the rest, gateway first:
    `scripts/check-feature-table` (rows newer than the previous release must
    equal the tag, which must then be `X.Y.0`). `admit` then waits for `main`'s
    CI run on the same commit, without running the tests again. Missing CI fails
-   after two minutes. Running CI has a 35-minute bound. Only `gateway-build` runs alongside it.
-2. Once CI passes, `numbers` reserves a build number higher than every build
+   after two minutes; running CI has a 35-minute bound. `gateway-build` and the
+   archive start beside it; nothing is published before it passes.
+2. `numbers` reserves a build number higher than every build
    and pending upload. The serialized `testflight` job uploads a new build
    at or above it once the gateway job has succeeded, beside any older build of the same version. If an earlier
    attempt started the separate `Upload to TestFlight` step, it waits up to
