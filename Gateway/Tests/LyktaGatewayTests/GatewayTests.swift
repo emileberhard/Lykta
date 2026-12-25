@@ -768,6 +768,17 @@ struct GatewayTests {
         #expect(try await migrated.widgetDetail(device, name: name, now: now + 2).data == ["count": .number(9)])
     }
 
+    @Test func aTapDoesNotHoldAnAlertWaitingToGoOut() async throws {
+        try await reportVersion("0.22.0 (1)", layoutVersion: Layout.version)
+        let started = try await put("stepper", Self.buttonCounter)
+        try await deliver(at: now)
+        try await put("stepper", ["alert": ["body": "Ready"]])
+        #expect(await act(Action(id: UUID(), target: .activity(started.id), input: .button("up")), at: Double(now) + 0.5).status == 200)
+        try await deliver(at: now + 1)
+        let events: Events = try await send("GET", "/v1/events").decoded()
+        #expect(events.events.last { $0.name == "push.update" }?.detail["alert"] == .bool(true))
+    }
+
     @Test func aTapsOwnPushWaitsUntilTheTapsPause() async throws {
         try await reportVersion("0.22.0 (1)", layoutVersion: Layout.version)
         let started: Identified = try await put("stepper", Self.buttonCounter)

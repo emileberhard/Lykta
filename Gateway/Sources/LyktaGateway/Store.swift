@@ -332,7 +332,7 @@ actor Store {
                     UPDATE activities SET title = ?, layout = ?, data = ?, content = ?, stale_after = ?, ends_at = ?, relevance = ?,
                       alert = COALESCE(?, alert), urgent = MAX(urgent, ?), held_until = ?, revision = revision + 1, updated_at = ? WHERE id = ?
                     """, title, Self.text(expandedLayout), Self.text(data), content, staleAfter, endsAt, relevance, alert, urgent,
-                           fresh || alert != nil ? 0 : current.heldUntil, now, id)
+                           fresh ? 0 : current.heldUntil, now, id)
             } else {
                 stored = try current.contentState()
             }
@@ -949,7 +949,7 @@ actor Store {
                 SELECT a.*, d.environment, d.push_token, d.moved_push_token_hash, d.layout_version FROM activities a JOIN devices d ON d.id = a.device_id
                 WHERE (a.phase != 'ended' OR a.channel IS NOT NULL) AND a.in_flight = 0 AND a.retry_at <= ?1 AND (
                   (a.phase = 'starting' AND d.push_token IS NOT NULL)
-                  OR (a.phase = 'live' AND a.revision > a.sent_revision AND a.last_sent_at < ?1 AND a.answer_at < ?1 AND a.held_until <= ?1)
+                  OR (a.phase = 'live' AND a.revision > a.sent_revision AND a.last_sent_at < ?1 AND a.answer_at < ?1 AND (a.alert IS NOT NULL OR a.held_until <= ?1))
                   OR (a.phase = 'ending' AND a.last_sent_at < ?1 AND a.answer_at < ?1)
                   OR (a.phase = 'ended' AND a.ended_at <= ?1 - 300))
                 ORDER BY a.retry_at, a.last_sent_at LIMIT ?2
