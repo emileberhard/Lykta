@@ -26,6 +26,7 @@ public struct Event: Codable, Sendable {
         activity = try fields.optional("activity")
         detail = try fields.required("detail")
         guard Self.isName(name) else { throw fields.invalid("must be 1 to 48 of a-z, A-Z, 0-9, '.' or '_'", at: "name") }
+        guard (Date.distantPast...Date.distantFuture).contains(at) else { throw fields.invalid("must be a date in the calendar", at: "at") }
         guard case .object = detail else { throw fields.invalid("must be an object", at: "detail") }
         guard detail.json.count <= Self.maximumDetailBytes else {
             throw fields.invalid("must encode to at most \(Self.maximumDetailBytes) bytes", at: "detail")
