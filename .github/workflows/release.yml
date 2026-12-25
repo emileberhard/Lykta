@@ -162,7 +162,8 @@ jobs:
         run: |
           umask 077
           printf '%s' "$APP_STORE_CONNECT_KEY" > "$APP_STORE_CONNECT_KEY_PATH"
-          echo "build=$(scripts/app-store-connect next-build-number)" >> "$GITHUB_OUTPUT"
+          build=$(scripts/app-store-connect next-build-number)
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
       - name: Remove credentials
         if: always()
