@@ -38,6 +38,22 @@ struct WidgetTests {
         let data: JSONValue?
     }
 
+    @Test func widgetListReflectsEachPlaceAndKeepsFetchReceipts() async throws {
+        let first: Status = try await send("PUT", "/v1/widgets/steps", Self.request).decoded()
+        let second: Status = try await send("PUT", "/v1/widgets/other", Self.request).decoded()
+        try await report([first.id, second.id])
+        #expect(await fetch(first.id).status == 200)
+        try await report([first.id, first.id])
+        let list: [String: [Status]] = try await send("GET", "/v1/widgets").decoded()
+        let widgets = try #require(list["widgets"])
+        #expect(widgets.count == 2)
+        let placed = try #require(widgets.first { $0.id == first.id })
+        #expect(placed.placed == [.systemSmall])
+        #expect(placed.fetched?.revision == 1)
+        #expect(placed.delivery == "fetched")
+        #expect(widgets.first { $0.id == second.id }?.delivery == "notPlaced")
+    }
+
     @Test func createsUpdatesDeletesAndRecreationGetsANewIdentity() async throws {
         let created = await send("PUT", "/v1/widgets/steps", Self.request)
         #expect(created.status == 201)
