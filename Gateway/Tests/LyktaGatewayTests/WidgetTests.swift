@@ -431,8 +431,7 @@ struct WidgetTests {
     }
 
     private func deliver(_ time: Int) async throws {
-        let delivery = Delivery(store: store, push: push, shutdown: Shutdown())
-        for job in try await store.claim(now: time, limit: 4) { try await store.finish(job, try await delivery.send(job, now: time), now: time) }
+        try await deliverClaimed(store, push, at: time)
     }
 }
 

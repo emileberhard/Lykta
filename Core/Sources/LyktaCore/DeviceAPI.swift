@@ -241,7 +241,7 @@ public struct Action: Codable, Equatable, Sendable {
         default: throw fields.invalid("an action names either an activity or a widget")
         }
         if let button: String = try fields.optional("button") {
-            guard Node.Content.isName(button) else { throw fields.invalid("not a button name", at: "button") }
+            guard Name(rawValue: button) != nil else { throw fields.invalid("not a button name", at: "button") }
             guard !fields.contains(Key(stringValue: "toggle")), !fields.contains(Key(stringValue: "isOn")) else {
                 throw fields.invalid("an action is a button or a toggle with isOn")
             }
@@ -355,11 +355,6 @@ public struct MediaID: RawRepresentable, Hashable, Sendable, Codable, CustomStri
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(text) is not a media id"))
         }
         self = id
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
     }
 
     public var description: String { rawValue }

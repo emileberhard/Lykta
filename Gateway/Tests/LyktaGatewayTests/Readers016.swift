@@ -2,14 +2,14 @@ import Foundation
 @testable import LyktaCore
 
 enum Readers016 {
-    struct NotificationRequest: Codable {
-        struct Sender: Codable, Equatable, Sendable {
+    struct NotificationRequest: Decodable {
+        struct Sender: Decodable, Equatable, Sendable {
             let id: Name
             let name: String
             let avatar: MediaID?
         }
 
-        enum Sound: Equatable, Sendable, Codable {
+        enum Sound: Equatable, Sendable, Decodable {
             case `default`
             case medium(MediaID)
 
@@ -21,14 +21,6 @@ enum Readers016 {
                     self = .medium(try container.decode(MediaID.self))
                 }
             }
-
-            func encode(to encoder: any Encoder) throws {
-                var container = encoder.singleValueContainer()
-                switch self {
-                case .default: try container.encode(true)
-                case let .medium(id): try container.encode(id)
-                }
-            }
         }
 
         let sender: Sender
@@ -37,27 +29,22 @@ enum Readers016 {
         let image: MediaID?
     }
 
-    struct NotificationReport: Codable, Equatable, Sendable {
+    struct NotificationReport: Decodable, Equatable, Sendable {
         enum Style: Equatable, Sendable {
             case communication(Avatar)
             case plain
         }
 
-        enum Avatar: String, Choice, Encodable {
+        enum Avatar: String, Choice {
             case image, initials
         }
 
-        enum Sound: String, Choice, Encodable {
+        enum Sound: String, Choice {
             case custom, `default`, none
         }
 
         let style: Style
         let sound: Sound
-
-        init(style: Style, sound: Sound) {
-            self.style = style
-            self.sound = sound
-        }
 
         init(from decoder: any Decoder) throws {
             let fields = try decoder.container(keyedBy: Key.self)
@@ -72,18 +59,6 @@ enum Readers016 {
             default:
                 throw fields.invalid("must be communication or plain", at: "style")
             }
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: Key.self)
-            switch style {
-            case let .communication(avatar):
-                try fields.encode("communication", forKey: Key(stringValue: "style"))
-                try fields.encode(avatar, forKey: Key(stringValue: "avatar"))
-            case .plain:
-                try fields.encode("plain", forKey: Key(stringValue: "style"))
-            }
-            try fields.encode(sound, forKey: Key(stringValue: "sound"))
         }
     }
 }

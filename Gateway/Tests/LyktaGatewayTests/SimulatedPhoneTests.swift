@@ -16,7 +16,6 @@ struct SimulatedPhoneTests {
         let phone = try await SimulatedPhone(store: store, now: now)
         let api = API(store: store, maximumDevices: 1, maximumLiveActivities: 5, environments: phone.environments,
                       enrolment: Enrolment(appID: "simulated"), version: nil, shutdown: Shutdown(), renders: RenderQueue(workerTokenHash: nil))
-        let delivery = Delivery(store: store, push: phone, shutdown: Shutdown())
         var time = now
 
         func request(_ method: String, _ body: JSONValue? = nil) async {
@@ -28,9 +27,7 @@ struct SimulatedPhoneTests {
 
         func deliver() async throws {
             time += 1
-            for job in try await store.claim(now: time, limit: 4) {
-                try await store.finish(job, try await delivery.send(job, now: time), now: time)
-            }
+            try await deliverClaimed(store, phone, at: time)
         }
 
         func shown(_ expected: Shown) async throws {
@@ -81,10 +78,7 @@ struct SimulatedPhoneTests {
         #expect(shown.delivery == "fetched")
         #expect(shown.placed == [.systemSmall])
         #expect(await request("PUT", ["data": ["steps": "20"]]).status == 200)
-        let delivery = Delivery(store: store, push: phone, shutdown: Shutdown())
-        for job in try await store.claim(now: now + 1, limit: 4) {
-            try await store.finish(job, try await delivery.send(job, now: now + 1), now: now + 1)
-        }
+        try await deliverClaimed(store, phone, at: now + 1)
         let updated: Widget = try await request("GET").decoded()
         #expect(updated.revision == 2)
         #expect(updated.delivery == "fetched")

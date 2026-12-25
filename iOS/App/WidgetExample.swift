@@ -28,14 +28,7 @@ nonisolated struct WidgetExample: Identifiable, Sendable {
     }
 
     @concurrent static func load(from folder: URL, at date: Date) async throws -> [WidgetExample] {
-        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { file in
-                do {
-                    return try WidgetExample(file: file, at: date)
-                } catch {
-                    throw LayoutError("\(file.lastPathComponent): \(error)")
-                }
-            }
+        try folder.examples { try WidgetExample(file: $0, at: date) }
     }
 
     private init(file: URL, at date: Date) throws {

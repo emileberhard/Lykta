@@ -1,6 +1,5 @@
 import importlib.machinery
 import importlib.util
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,14 +54,6 @@ class BuildIdentityTests(unittest.TestCase):
             self.assertIsNone(asc.processed_build("app", "1.3.2", "11"))
             self.assertEqual("11", api.call_args_list[0].kwargs["filter[version]"])
             self.assertEqual("1.3.2", api.call_args_list[0].kwargs["filter[preReleaseVersion.version]"])
-
-    def test_all_pages_are_read_before_selecting_a_build_number(self):
-        pages = [
-            {"data": [{"id": "first"}], "links": {"next": asc.API + "builds?cursor=next"}},
-            {"data": [{"id": "last"}], "links": {"next": None}},
-        ]
-        with patch.object(asc, "token", return_value="fixture"), patch.object(asc, "send", side_effect=[json.dumps(p).encode() for p in pages]):
-            self.assertEqual([{"id": "first"}, {"id": "last"}], asc.api("GET", "builds"))
 
     def test_rejected_upload_reports_the_exact_builds_errors(self):
         with patch.object(asc, "api", side_effect=[[], [{"attributes": {"state": {

@@ -28,14 +28,7 @@ nonisolated struct NotificationExample: Identifiable, Sendable {
     }
 
     @concurrent static func load(from folder: URL) async throws -> [NotificationExample] {
-        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { file in
-                do {
-                    return try NotificationExample(file: file)
-                } catch {
-                    throw LayoutError("\(file.lastPathComponent): \(error)")
-                }
-            }
+        try folder.examples { try NotificationExample(file: $0) }
     }
 
     private init(file: URL) throws {

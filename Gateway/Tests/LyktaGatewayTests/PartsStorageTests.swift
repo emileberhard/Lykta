@@ -38,10 +38,7 @@ struct PartsStorageTests {
                                                                    ["button": "increment", "label": "{{count}}", "add": ["count": .number(1)]]])],
                                    "compactLeading": "", "compactTrailing": "", "minimal": ""]
         #expect(try JSONDecoder().decode(JSONValue.self, from: Data(stored.utf8)) == expanded)
-        let delivery = Delivery(store: store, push: FakePush(), shutdown: Shutdown())
-        for job in try await store.claim(now: now, limit: 4) {
-            try await store.finish(job, try await delivery.send(job, now: now), now: now)
-        }
+        try await deliverClaimed(store, FakePush(), at: now)
         #expect(await send("PUT", ["data": ["name": "Updated", "done": .bool(false), "count": .number(3)]]).status == 200)
         var previous: String?
         for input: Action.Input in [.toggle("done", isOn: true), .button("increment")] {

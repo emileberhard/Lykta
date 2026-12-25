@@ -474,7 +474,7 @@ extension Node {
                 self = .link(url, label: try fields.control(kind))
             case "button":
                 let name: String = try fields.required(kind)
-                guard Self.isName(name) else { throw fields.invalid("use 1 to 64 lowercase letters, digits, '-', '_' or '.'", at: kind) }
+                guard Name(rawValue: name) != nil else { throw fields.invalid("use 1 to 64 lowercase letters, digits, '-', '_' or '.'", at: kind) }
                 self = .button(name, label: try fields.control(kind), style: try fields.optional("style") ?? .automatic, effects: try Effects(fields))
             case "toggle":
                 let path: String = try fields.required(kind)
@@ -499,11 +499,6 @@ extension Node {
                 if then == nil { fields.record("if.withoutThen", at: kind) }
                 self = .conditional(condition, then: then, else: otherwise)
             }
-        }
-
-        static func isName(_ text: String) -> Bool {
-            let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-_.".utf8)
-            return (1...64).contains(text.utf8.count) && text.utf8.allSatisfy(allowed.contains)
         }
 
         var children: [Node] {

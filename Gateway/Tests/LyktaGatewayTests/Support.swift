@@ -187,6 +187,12 @@ final class FakePush: PushService {
     }
 }
 
+func deliverClaimed(_ store: Store, _ push: some PushService, at time: Int, limit: Int = 4) async throws {
+    let delivery = Delivery(store: store, push: push, shutdown: Shutdown())
+    for job in try await store.claim(now: time, limit: limit) {
+        try await store.finish(job, try await delivery.send(job, now: time), now: time)
+    }
+}
 func deliverOnceClaimable(_ store: Store, _ push: FakePush, at time: Int) async throws {
     let delivery = Delivery(store: store, push: push, shutdown: Shutdown())
     while true {

@@ -6,6 +6,10 @@ func layoutJSON(_ lockScreen: String, extra: String = "") -> String {
     #"{"lockScreen": \#(lockScreen), "compactLeading": "a", "compactTrailing": "b", "minimal": "c"\#(extra)}"#
 }
 
+func json(_ text: String) throws -> JSONValue {
+    try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+}
+
 struct LayoutTests {
     @Test(arguments: [
         (#"{"hstack": ["a", {"txt": "b"}]}"#, "lockScreen.hstack[1]: a node is a string or an object with one of"),
@@ -210,9 +214,5 @@ struct TemplateTests {
         #expect(try data.replacing("items.0.done", with: .bool(true)) == json(#"{"items": [{"done": true}]}"#))
         #expect(throws: LayoutError(#"data has no value at "items.1.done""#)) { try data.replacing("items.1.done", with: .bool(true)) }
         #expect(throws: LayoutError(#"data has no value at "items.00.done""#)) { try data.replacing("items.00.done", with: .bool(true)) }
-    }
-
-    private func json(_ text: String) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
 }
