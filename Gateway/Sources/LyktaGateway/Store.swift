@@ -1416,7 +1416,12 @@ extension Store {
 
     func widgetDetail(_ device: Device, name: Name, now: Int) throws -> WidgetDetail {
         guard let widget = try widget(device, name: name) else { throw APIError(.notFound, "No widget has the name \(name).") }
-        return try WidgetDetail(status: widgetStatus(widget, device: device, now: now), layout: widget.layout, data: widget.data)
+        return try widgetDetail(widget, device: device, now: now)
+    }
+
+    func widgetDetail(_ device: Device, id: UUID, now: Int) throws -> WidgetDetail {
+        guard let widget = try widget(device.id, id: id) else { throw APIError(.notFound, "The widget has been deleted.") }
+        return try widgetDetail(widget, device: device, now: now)
     }
 
     private func widgetPlaces(_ device: UUID) throws -> [Row] {
@@ -1432,9 +1437,10 @@ extension Store {
         return phone
     }
 
-    private func widgetStatus(_ widget: Widget, device: Device, now: Int) throws -> WidgetStatus {
+    private func widgetDetail(_ widget: Widget, device: Device, now: Int) throws -> WidgetDetail {
         let places = try db.query("SELECT * FROM widget_places WHERE widget_id = ? ORDER BY family", widget.id)
-        return try Self.widgetStatus(widget, device: device, phone: widgetPhone(device.id), places: places, now: now)
+        let status = try Self.widgetStatus(widget, device: device, phone: widgetPhone(device.id), places: places, now: now)
+        return WidgetDetail(status: status, layout: widget.layout, data: widget.data)
     }
 
     private static func widgetStatus(_ widget: Widget, device: Device, phone: Row, places: [Row], now: Int) throws -> WidgetStatus {
@@ -1477,8 +1483,7 @@ extension Store {
     }
 
     func widgetAttempted(_ device: Device, id: UUID, deadline: Int, now: Int) throws -> Bool {
-        guard let widget = try widget(device.id, id: id) else { return true }
-        let status = try widgetStatus(widget, device: device, now: now)
+        let status = try widgetDetail(device, id: id, now: now).status
         return [.fetched, .notPlaced, .failed].contains(status.delivery) || status.nextPush.map { $0.timeIntervalSince1970 > Double(deadline) } == true
     }
 

@@ -321,6 +321,25 @@ struct WidgetTests {
         #expect(push.sent == ["widgets"])
     }
 
+    @Test func aWaitingPutCannotReturnAReplacementWidget() async throws {
+        let created: Status = try await send("PUT", "/v1/widgets/steps", Self.request).decoded()
+        try await report([created.id])
+        func replace(on store: isolated Store) throws {
+            let device = try #require(try store.device(agentToken: credentials.agentToken))
+            let name = try #require(Name(rawValue: "steps"))
+            let request = try JSONDecoder().decode(WidgetRequest.self, from: Data(Self.request.json))
+            try store.deleteWidget(device, name: name)
+            _ = try store.putWidget(device, name: name, request: request, now: now)
+        }
+        let seen = store.changes.generation
+        async let pending = send("PUT", "/v1/widgets/steps?wait=5", ["data": ["steps": "20"]])
+        try await store.changes.wait(since: seen, timeout: .seconds(5))
+        try #require(try await status().revision == 2)
+        try await replace(on: store)
+        let response = await pending
+        #expect(response.status == 404)
+    }
+
     @Test func aWaitingPutFinishesWhenTheExtensionFetchesTheRevision() async throws {
         let created: Status = try await send("PUT", "/v1/widgets/steps", Self.request).decoded()
         try await report([created.id])

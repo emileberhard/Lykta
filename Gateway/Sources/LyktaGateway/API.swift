@@ -226,7 +226,7 @@ struct API: Sendable {
             if wait > 0 {
                 try await waiting(wait, on: store.changes) { try await store.widgetAttempted(device, id: result.id, deadline: now + wait, now: Self.now()) }
             }
-            return Self.json(result.created ? 201 : 200, try await store.widgetDetail(device, name: name, now: Self.now()))
+            return Self.json(result.created ? 201 : 200, try await store.widgetDetail(device, id: result.id, now: Self.now()))
         case ("DELETE", "v1/widgets/{name}"):
             try await store.deleteWidget(try await agent(request), name: try Self.name(path[2]))
             return .noContent
