@@ -341,16 +341,16 @@ a commit that was pushed to `main`; `.github/workflows/release.yml` runs on
 every tag and rejects invalid ones before credentials become available. It
 does the rest, gateway first:
 
-1. `admit` checks that the tag is annotated plain SemVer, has release notes,
-   is the newest version and is on `main`, runs
+1. `tag` checks that the tag is annotated plain SemVer, has release notes,
+   is the newest version and is on `main`, and runs
    `scripts/check-feature-table` (rows newer than the previous release must
-   equal the tag, which must then be `X.Y.0`) and waits for `main`'s CI run on
-   the same commit, without running the tests again. Missing CI fails after
-   two minutes; running CI has a 35-minute bound.
-2. After admission, `numbers` reserves a build number higher than every build
-   and pending upload. After the gateway job succeeds, the serialized
-   `testflight` job uploads a new build
-   at or above it, beside any older build of the same version. If an earlier
+   equal the tag, which must then be `X.Y.0`). `admit` then waits for `main`'s
+   CI run on the same commit, without running the tests again. Missing CI fails
+   after two minutes; running CI has a 35-minute bound. `gateway-build` and the
+   archive start beside it; nothing is published before it passes.
+2. `numbers` reserves a build number higher than every build
+   and pending upload. The serialized `testflight` job uploads a new build
+   at or above it once the gateway job has succeeded, beside any older build of the same version. If an earlier
    attempt started the separate `Upload to TestFlight` step, it waits up to
    15 minutes for that attempt's build at or above the reservation, then fails
    rather than upload again; that build skips archiving, signing and uploading. A new one builds
@@ -360,7 +360,8 @@ does the rest, gateway first:
    in `iOS/Config/entitlements.json`,
    because the export keeps only the capabilities the archive's signatures
    request. The map must cover exactly the app and both extensions.
-3. The GitHub-hosted `gateway` job builds the admitted tag, attests its binary,
+3. `gateway-build` builds the tag's binary without credentials. After
+   admission the GitHub-hosted `gateway` job attests that binary,
    attaches both to a draft GitHub prerelease and then publishes it, because
    the repository's releases are immutable: a published release takes no new
    assets and its tag can never be reused. The VPS pulls the highest release
@@ -370,13 +371,14 @@ does the rest, gateway first:
 4. `scripts/wait-for-gateway` checks both that result and the public endpoint.
    A reported failure stops immediately; a missing receipt or a completed
    deploy without a compatible public version fails after about a minute.
-   A pending deploy has a 30-minute bound. Only once
-   `https://$LYKTA_GATEWAY_HOST/v1/version` reports the tag or newer, `testflight`
-   exports the archive through Xcode's cloud signing with the `testflight`
-   environment's App Store Connect key without renumbering, fails unless every
-   mapped bundle claims its entitlements file with the production push
-   environment and every framework has an Apple Distribution signature, then
-   uploads it. Both following App Store Connect jobs
+   A pending deploy has a 30-minute bound. Meanwhile `testflight`
+   exports the archive once through Xcode's cloud signing with the `testflight`
+   environment's App Store Connect key without renumbering and fails unless every
+   bundle carries the tag and build number, every mapped bundle claims its
+   entitlements file with the production push environment and every framework has
+   an Apple Distribution signature. Only once the gateway job has succeeded and
+   `https://$LYKTA_GATEWAY_HOST/v1/version` reports the tag or newer does it
+   upload that same file. Both following App Store Connect jobs
    receive that build number and select only that upload, including on retries.
 5. After TestFlight succeeds the GitHub prerelease becomes a full release,
    titled with the bare version, and its notes are the
@@ -390,7 +392,8 @@ does the rest, gateway first:
    group, such as the public link's, and submits it for TestFlight review.
    Without an external group it stops after setting What to Test.
    When App Store Connect rejects the upload, it fails with Apple's errors.
-7. Alongside it, `app-store` composes the screenshots and runs
+7. After admission, `screenshots` composes the screenshots without credentials.
+   Alongside the review job, `app-store` takes them and runs
    `scripts/app-store-connect app-store`. Once the build is processed, it
    takes an older version out of an unsent review submission, renames
    the App Store version that is still editable to the tag or creates one,
