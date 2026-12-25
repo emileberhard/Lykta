@@ -253,7 +253,7 @@ boundary below. `CLAUDE.md` is a symlink to this file.
 - The app and extension targets default to main-actor isolation with approachable
   concurrency, so their code, async functions included, runs on the main actor
   unless marked. Move work off it with a `nonisolated` type and a `@concurrent`
-  function, as `Example.bundled` does, never with `Task.detached`.
+  function, as `Example.load` does, never with `Task.detached`.
 - Prefer task groups, and `.task(id:)` in views, which SwiftUI cancels with
   the view. Start an unstructured `Task` only at a synchronous UI or lifecycle
   boundary, and store one that outlives its action, like `Model.runTask`, so

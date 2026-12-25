@@ -165,11 +165,18 @@ final class Model {
     }
 
     func loadExamples() async {
-        async let notificationExamples = NotificationExample.bundled()
-        async let widgetExamples = WidgetExample.bundled(at: .now)
-        examples = await Example.bundled(at: .now)
-        self.notificationExamples = await notificationExamples
-        self.widgetExamples = await widgetExamples
+        guard let folder = Bundle.main.url(forResource: "examples", withExtension: nil) else {
+            preconditionFailure("The app bundles the skill's examples folder")
+        }
+        do {
+            async let notifications = NotificationExample.load(from: folder.appending(path: "notifications"))
+            async let widgets = WidgetExample.load(from: folder.appending(path: "widgets"), at: .now)
+            examples = try await Example.load(from: folder, at: .now)
+            notificationExamples = try await notifications
+            widgetExamples = try await widgets
+        } catch {
+            preconditionFailure("examples/\(error)")
+        }
     }
 
     func copySetup() async -> Bool {
