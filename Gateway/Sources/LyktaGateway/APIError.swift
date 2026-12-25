@@ -1,4 +1,6 @@
 struct APIError: Error, Encodable, Sendable {
+    static let unauthorized = APIError(.unauthorized, "Send Authorization: Bearer <token>.")
+
     enum Code: String, Encodable, Sendable {
         case invalidRequest = "invalid_request"
         case invalidName = "invalid_name"

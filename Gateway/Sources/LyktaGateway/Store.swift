@@ -1254,46 +1254,41 @@ extension Store {
     static let maximumWidgets = 32
     static let widgetPushInterval = 20 * 60
 
-    private func widgetPhone(_ device: Device) throws -> Row {
-        try db.query("SELECT * FROM widget_phones WHERE device_id = ?", device.id)[0]
-    }
-
-    private func addWidgetPhone(_ device: Device) throws {
-        try db.run("INSERT OR IGNORE INTO widget_phones (device_id, token_hash) VALUES (?, ?)", device.id, Self.hash(Self.token("lykta_widget_")))
-    }
-
     func widgetCredential(_ device: Device) throws -> WidgetCredential {
         try db.transaction {
-            try addWidgetPhone(device)
             let token = Self.token("lykta_widget_")
-            try db.run("UPDATE widget_phones SET token_hash = ? WHERE device_id = ?", Self.hash(token), device.id)
+            try db.run("""
+                INSERT INTO widget_phones (device_id, token_hash) VALUES (?, ?)
+                  ON CONFLICT(device_id) DO UPDATE SET token_hash = excluded.token_hash
+                """, device.id, Self.hash(token))
             try record("widget.credential", device: device.id, activity: nil, [:])
             return WidgetCredential(widgetToken: token)
         }
     }
 
-    func widgetDevice(token: String) throws -> Device? {
-        guard let row = try db.query("SELECT device_id FROM widget_phones WHERE token_hash = ?", Self.hash(token)).first else { return nil }
-        let id = try row.text("device_id", as: UUID.init(uuidString:))
-        guard let secret = try db.query("SELECT secret_hash FROM devices WHERE id = ?", id).first else { return nil }
-        return try device(column: "secret_hash", hash: secret.string("secret_hash"))
+    func widgetDevice(token: String) throws -> UUID? {
+        try db.query("SELECT device_id FROM widget_phones WHERE token_hash = ?", Self.hash(token)).first?.text("device_id", as: UUID.init(uuidString:))
     }
 
     private func widget(_ device: Device, name: Name) throws -> Widget? {
         try db.query("SELECT * FROM widgets WHERE device_id = ? AND name = ?", device.id, name).first.map(Widget.init)
     }
 
-    private func widget(_ device: Device, id: UUID) throws -> Widget? {
-        try db.query("SELECT * FROM widgets WHERE device_id = ? AND id = ?", device.id, id).first.map(Widget.init)
+    func widget(_ device: UUID, id: UUID) throws -> Widget? {
+        try db.query("SELECT * FROM widgets WHERE device_id = ? AND id = ?", device, id).first.map(Widget.init)
+    }
+
+    func widgets(_ device: UUID) throws -> [Widget] {
+        try db.query("SELECT * FROM widgets WHERE device_id = ? ORDER BY updated_at DESC, id", device).map(Widget.init)
     }
 
     private func widgetGeneration(_ device: Device, id: UUID?) throws -> Int? {
-        try addWidgetPhone(device)
-        let phone = try widgetPhone(device)
-        let placed = try id.map { try !db.query("SELECT 1 FROM widget_places WHERE widget_id = ?", $0).isEmpty } ?? false
-        guard try phone.integer("places_known") == 0 || placed else { return nil }
-        try db.run("UPDATE widget_phones SET generation = generation + 1, error = NULL, failures = 0, retry_at = 0 WHERE device_id = ?", device.id)
-        return Int(try db.query("SELECT generation FROM widget_phones WHERE device_id = ?", device.id)[0].integer("generation"))
+        try db.query("""
+            INSERT INTO widget_phones (device_id, token_hash, generation) VALUES (?, ?, 1)
+              ON CONFLICT(device_id) DO UPDATE SET generation = generation + 1, error = NULL, failures = 0, retry_at = 0
+              WHERE places_known = 0 OR EXISTS (SELECT 1 FROM widget_places WHERE widget_id = ?)
+              RETURNING generation
+            """, device.id, Self.hash(Self.token("lykta_widget_")), id).first.map { Int(try $0.integer("generation")) }
     }
 
     func putWidget(_ device: Device, name: Name, request: WidgetRequest, now: Int) throws -> (id: UUID, created: Bool) {
@@ -1309,21 +1304,21 @@ extension Store {
             let staleAfter = request.staleAfter ?? current?.staleAfter
             let id = current?.id ?? UUID()
             let changed = current == nil || current?.title != title || current?.layout != layout || current?.data != data || request.staleAfter != nil
+            let generation = changed ? try widgetGeneration(device, id: current?.id) : current?.generation
+            let revision = (current?.revision ?? 0) + (changed ? 1 : 0)
             if changed {
-                let generation = try widgetGeneration(device, id: current?.id)
                 try db.run("""
                     INSERT INTO widgets (id, device_id, name, title, layout, data, content, requires, stale_after, revision, generation, created_at, updated_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                       ON CONFLICT(id) DO UPDATE SET title = excluded.title, layout = excluded.layout, data = excluded.data,
                         content = excluded.content, requires = excluded.requires, stale_after = excluded.stale_after,
-                        revision = widgets.revision + 1, generation = excluded.generation, updated_at = excluded.updated_at
+                        revision = excluded.revision, generation = excluded.generation, updated_at = excluded.updated_at
                     """, id, device.id, name, title, Self.text(layout), Self.text(data), Self.text(content),
-                           requirement.version.description, staleAfter, generation, now, now)
+                           requirement.version.description, staleAfter, revision, generation, now, now)
             }
-            let saved = try widget(device, id: id)!
             try record("widget.put", device: device.id, activity: nil, [
-                "widget": .string(id.uuidString), "revision": .number(Double(saved.revision)),
-                "generation": saved.generation.map { .number(Double($0)) } ?? .null,
+                "widget": .string(id.uuidString), "revision": .number(Double(revision)),
+                "generation": generation.map { .number(Double($0)) } ?? .null,
                 "cursor": request.cursor.map { .number(Double($0)) } ?? .null, "kept": .array(kept.map(JSONValue.string)),
             ])
             return (id, current == nil, changed)
@@ -1334,8 +1329,8 @@ extension Store {
 
     func renderWidget(_ device: Device, name: Name, request: WidgetRequest, now: Int) throws -> RenderInput {
         try db.transaction {
-            let (_, layout, data, _, _, _) = try widgetContent(device, current: try widget(device, name: name), request: request, now: now)
-            return .widget(layout: layout, data: data)
+            let preview = try widgetContent(device, current: try widget(device, name: name), request: request, now: now)
+            return .widget(layout: preview.layout, data: preview.data)
         }
     }
 
@@ -1397,7 +1392,7 @@ extension Store {
     }
 
     private func actOnWidget(_ device: Device, id: UUID, action: Action, now: Int) throws {
-        guard let widget = try widget(device, id: id) else { throw APIError(.notFound, "The widget has been deleted.") }
+        guard let widget = try widget(device.id, id: id) else { throw APIError(.notFound, "The widget has been deleted.") }
         let shown = try WidgetLayout(json: widget.content.json)
         var detail: [String: JSONValue] = ["widget": .string(id.uuidString), "name": .string(widget.name.rawValue)]
         let changed = try press(action, on: device, changing: widget.data, buttons: shown.buttons, toggles: shown.toggles, now: now, detail: &detail)
@@ -1426,27 +1421,41 @@ extension Store {
     }
 
     func widgetList(_ device: Device, now: Int) throws -> [WidgetStatus] {
-        try db.query("SELECT * FROM widgets WHERE device_id = ? ORDER BY updated_at DESC, id", device.id).map {
-            try widgetStatus(Widget($0), device: device, now: now)
-        }
+        let widgets = try widgets(device.id)
+        guard !widgets.isEmpty else { return [] }
+        let phone = try widgetPhone(device.id)
+        let places = try Dictionary(grouping: widgetPlaces(device.id)) { try $0.text("widget_id", as: UUID.init(uuidString:)) }
+        return try widgets.map { try Self.widgetStatus($0, device: device, phone: phone, places: places[$0.id] ?? [], now: now) }
     }
 
     func widgetDetail(_ device: Device, name: Name, now: Int) throws -> WidgetDetail {
         guard let widget = try widget(device, name: name) else { throw APIError(.notFound, "No widget has the name \(name).") }
-        return try widgetDetail(widget, device: device, now: now)
+        return try WidgetDetail(status: widgetStatus(widget, device: device, now: now), layout: widget.layout, data: widget.data)
     }
 
-    private func widgetDetail(_ widget: Widget, device: Device, now: Int) throws -> WidgetDetail {
-        try WidgetDetail(status: widgetStatus(widget, device: device, now: now), layout: widget.layout, data: widget.data)
+    private func widgetPlaces(_ device: UUID) throws -> [Row] {
+        try db.query("""
+            SELECT p.* FROM widgets w JOIN widget_places p ON p.widget_id = w.id WHERE w.device_id = ? ORDER BY p.family
+            """, device)
+    }
+
+    private func widgetPhone(_ device: UUID) throws -> Row {
+        guard let phone = try db.query("SELECT * FROM widget_phones WHERE device_id = ?", device).first else {
+            throw APIError.unauthorized
+        }
+        return phone
     }
 
     private func widgetStatus(_ widget: Widget, device: Device, now: Int) throws -> WidgetStatus {
-        let phone = try widgetPhone(device)
         let places = try db.query("SELECT * FROM widget_places WHERE widget_id = ? ORDER BY family", widget.id)
+        return try Self.widgetStatus(widget, device: device, phone: widgetPhone(device.id), places: places, now: now)
+    }
+
+    private static func widgetStatus(_ widget: Widget, device: Device, phone: Row, places: [Row], now: Int) throws -> WidgetStatus {
         let families = try places.map { try $0.text("family", as: WidgetLayout.Family.init(rawValue:)) }
         let receipt = try places.compactMap { row -> WidgetStatus.Fetch? in
             guard let revision = try row.optionalInteger("fetched_revision"), let at = try row.optionalInteger("fetched_at") else { return nil }
-            return WidgetStatus.Fetch(revision: Int(revision), at: Date(timeIntervalSince1970: Double(at)))
+            return WidgetStatus.Fetch(revision: Int(revision), at: date(Int(at)))
         }.max { ($0.revision, $0.at) < ($1.revision, $1.at) }
         let delivery: WidgetStatus.Delivery
         var error: String?
@@ -1471,85 +1480,78 @@ extension Store {
                 delivery = .pending
                 let pushed = Int(try phone.integer("pushed_at"))
                 let next = max(now, pushed == 0 ? now : pushed + Self.widgetPushInterval, Int(try phone.integer("retry_at")))
-                nextPush = Date(timeIntervalSince1970: Double(next))
+                nextPush = date(next)
             }
         } else {
             delivery = .pending
         }
         return WidgetStatus(name: widget.name, id: widget.id, title: widget.title, revision: widget.revision, delivery: delivery,
                             nextPush: nextPush, error: error, placed: families, fetched: receipt,
-                            createdAt: Date(timeIntervalSince1970: Double(widget.createdAt)), updatedAt: Date(timeIntervalSince1970: Double(widget.updatedAt)))
+                            createdAt: date(widget.createdAt), updatedAt: date(widget.updatedAt))
     }
 
     func widgetAttempted(_ device: Device, id: UUID, deadline: Int, now: Int) throws -> Bool {
-        guard let widget = try widget(device, id: id) else { return true }
+        guard let widget = try widget(device.id, id: id) else { return true }
         let status = try widgetStatus(widget, device: device, now: now)
         return [.fetched, .notPlaced, .failed].contains(status.delivery) || status.nextPush.map { $0.timeIntervalSince1970 > Double(deadline) } == true
     }
 
-    func reportWidgets(_ device: Device, report: WidgetReport, now: Int) throws {
+    func reportWidgets(_ device: UUID, report: WidgetReport) throws {
         try db.transaction {
-            try addWidgetPhone(device)
             let latest = try widgetPhone(device).integer("report_sequence")
             guard report.sequence > latest else {
-                try record("widget.reportIgnored", device: device.id, activity: nil,
+                try record("widget.reportIgnored", device: device, activity: nil,
                            ["sequence": .number(Double(report.sequence)), "latest": .number(Double(latest))])
                 return
             }
-            try db.run("UPDATE widget_phones SET report_sequence = ? WHERE device_id = ?", report.sequence, device.id)
-            try db.run("UPDATE devices SET layout_version = ? WHERE id = ?", report.layoutVersion.description, device.id)
+            try db.run("UPDATE widget_phones SET report_sequence = ?, places_known = 1 WHERE device_id = ?", report.sequence, device)
+            try db.run("UPDATE devices SET layout_version = ? WHERE id = ?", report.layoutVersion.description, device)
             if let token = report.pushToken {
-                try db.run("UPDATE widget_phones SET push_token = ?, error = NULL, failures = 0, retry_at = 0 WHERE device_id = ? AND push_token IS NOT ?", token, device.id, token)
+                try db.run("UPDATE widget_phones SET push_token = ?, error = NULL, failures = 0, retry_at = 0 WHERE device_id = ? AND push_token IS NOT ?", token, device, token)
             }
-            let existing = try db.query("SELECT p.widget_id, p.family FROM widget_places p JOIN widgets w ON w.id = p.widget_id WHERE w.device_id = ?", device.id)
-            let wanted = Set(report.places)
-            for row in existing {
+            func recordPlace(_ place: WidgetPlace, placed: Bool) throws {
+                try record("widget.placed", device: device, activity: nil,
+                           ["widget": .string(place.widget.uuidString), "family": .string(place.family.rawValue), "placed": .bool(placed)])
+            }
+            var added = Set(report.places)
+            for row in try widgetPlaces(device) {
                 let place = WidgetPlace(widget: try row.text("widget_id", as: UUID.init(uuidString:)), family: try row.text("family", as: WidgetLayout.Family.init(rawValue:)))
-                if !wanted.contains(place) {
+                if added.remove(place) == nil {
                     try db.run("DELETE FROM widget_places WHERE widget_id = ? AND family = ?", place.widget, place.family.rawValue)
-                    try record("widget.placed", device: device.id, activity: nil,
-                               ["widget": .string(place.widget.uuidString), "family": .string(place.family.rawValue), "placed": .bool(false)])
+                    try recordPlace(place, placed: false)
                 }
             }
-            for place in wanted {
-                guard let widget = try widget(device, id: place.widget) else { continue }
-                let added = try db.query("SELECT 1 FROM widget_places WHERE widget_id = ? AND family = ?", place.widget, place.family.rawValue).isEmpty
-                try db.run("INSERT OR IGNORE INTO widget_places (widget_id, family) VALUES (?, ?)", place.widget, place.family.rawValue)
-                if added {
-                    try record("widget.placed", device: device.id, activity: nil,
-                               ["widget": .string(widget.id.uuidString), "family": .string(place.family.rawValue), "placed": .bool(true)])
-                }
+            for place in added {
+                let rows = try db.query("""
+                    INSERT INTO widget_places (widget_id, family) SELECT id, ? FROM widgets WHERE device_id = ? AND id = ? RETURNING widget_id
+                    """, place.family.rawValue, device, place.widget)
+                if !rows.isEmpty { try recordPlace(place, placed: true) }
             }
-            try db.run("UPDATE widget_phones SET places_known = 1 WHERE device_id = ?", device.id)
         }
         changes.notify()
     }
 
-    func widgetSummaries(_ device: Device) throws -> [WidgetSummary] {
-        try db.query("SELECT * FROM widgets WHERE device_id = ? ORDER BY updated_at DESC, id", device.id).map {
-            let widget = try Widget($0)
-            return WidgetSummary(id: widget.id, title: widget.title, updatedAt: Date(timeIntervalSince1970: Double(widget.updatedAt)))
+    func widgetSummaries(_ device: UUID) throws -> [WidgetSummary] {
+        try db.query("SELECT id, title, updated_at FROM widgets WHERE device_id = ? ORDER BY updated_at DESC, id", device).map {
+            try WidgetSummary(id: $0.text("id", as: UUID.init(uuidString:)), title: $0.string("title"), updatedAt: Self.date(Int($0.integer("updated_at"))))
         }
     }
 
-    func fetchWidget(_ device: Device, id: UUID, family: WidgetLayout.Family, have: Int?, layout: Version, now: Int) throws -> WidgetSnapshot? {
+    func fetchWidget(_ device: UUID, id: UUID, family: WidgetLayout.Family, have: Int?, layout: Version, now: Int) throws -> WidgetSnapshot? {
         let snapshot = try db.transaction {
             guard let widget = try widget(device, id: id) else { throw APIError(.widgetDeleted, "This widget was deleted. Choose another widget.") }
-            try db.run("UPDATE devices SET layout_version = ? WHERE id = ?", layout.description, device.id)
+            try db.run("UPDATE devices SET layout_version = ? WHERE id = ?", layout.description, device)
             let drawn = if layout >= widget.requires, case let .object(presentations) = widget.content {
                 presentations[family.rawValue] != nil
             } else {
                 false
             }
-            if drawn {
-                try db.run("""
-                    INSERT INTO widget_places (widget_id, family, fetched_revision, fetched_at) VALUES (?, ?, ?, ?)
-                      ON CONFLICT(widget_id, family) DO UPDATE SET fetched_revision = excluded.fetched_revision, fetched_at = excluded.fetched_at
-                    """, id, family.rawValue, widget.revision, now)
-            } else {
-                try db.run("INSERT OR IGNORE INTO widget_places (widget_id, family) VALUES (?, ?)", id, family.rawValue)
-            }
-            try record("widget.fetch", device: device.id, activity: nil,
+            try db.run("""
+                INSERT INTO widget_places (widget_id, family, fetched_revision, fetched_at) VALUES (?, ?, ?, ?)
+                  ON CONFLICT(widget_id, family) DO UPDATE SET fetched_revision = excluded.fetched_revision, fetched_at = excluded.fetched_at
+                  WHERE excluded.fetched_revision IS NOT NULL
+                """, id, family.rawValue, drawn ? widget.revision : nil, drawn ? now : nil)
+            try record("widget.fetch", device: device, activity: nil,
                        ["widget": .string(id.uuidString), "revision": .number(Double(widget.revision)), "family": .string(family.rawValue), "drawn": .bool(drawn)])
             if drawn, have == widget.revision { return WidgetSnapshot?.none }
             return WidgetSnapshot(id: id, title: widget.title, revision: widget.revision,

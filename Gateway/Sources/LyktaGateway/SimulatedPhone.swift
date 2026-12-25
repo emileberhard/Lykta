@@ -30,12 +30,12 @@ final class SimulatedPhone: PushService {
         self.store = store
         self.device = device
         _ = try await store.widgetCredential(device)
-        try await store.reportWidgets(device, report: Self.widgetReport([]), now: now)
+        try await store.reportWidgets(device.id, report: Self.widgetReport([]))
         widgetTask = Task {
             var known = Set<UUID>()
             while !Task.isCancelled {
                 do {
-                    let ids = Set(try await store.widgetSummaries(device).map(\.id))
+                    let ids = Set(try await store.widgetSummaries(device.id).map(\.id))
                     if ids != known {
                         try await Self.refreshWidgets(in: store, device: device)
                         for id in ids.subtracting(known).sorted(by: { $0.uuidString < $1.uuidString }) {
@@ -107,36 +107,30 @@ final class SimulatedPhone: PushService {
 
     private static func refreshWidgets(in store: Store, device: Device) async throws {
         let now = Int(Date().timeIntervalSince1970)
-        let widgets = try await store.widgetList(device, now: now)
-        var places: [WidgetPlace] = []
-        for widget in widgets {
-            let detail = try await store.widgetDetail(device, name: widget.name, now: now)
-            let layout = try WidgetLayout(json: detail.layout.filled(with: detail.data, for: .widget).json)
-            places += layout.presentations.keys.map { WidgetPlace(widget: widget.id, family: $0) }
+        let places = try await store.widgets(device.id).flatMap { widget in
+            try WidgetLayout(json: widget.content.json).presentations.keys.map { WidgetPlace(widget: widget.id, family: $0) }
         }
-        try await store.reportWidgets(device, report: Self.widgetReport(places), now: now)
+        try await store.reportWidgets(device.id, report: Self.widgetReport(places))
         for place in places {
-            _ = try await store.fetchWidget(device, id: place.widget, family: place.family, have: nil, layout: Layout.version, now: now)
+            _ = try await store.fetchWidget(device.id, id: place.widget, family: place.family, have: nil, layout: Layout.version, now: now)
         }
     }
 
     private static func pressWidget(_ id: UUID, in store: Store, device: Device) async throws {
         let now = Int(Date().timeIntervalSince1970)
-        guard let summary = try await store.widgetList(device, now: now).first(where: { $0.id == id }) else { return }
-        func layout() async throws -> WidgetLayout {
-            let detail = try await store.widgetDetail(device, name: summary.name, now: now)
-            return try WidgetLayout(json: detail.layout.filled(with: detail.data, for: .widget).json)
+        func layout() async throws -> WidgetLayout? {
+            try await store.widget(device.id, id: id).map { try WidgetLayout(json: $0.content.json) }
         }
         func press(_ input: Action.Input) async throws {
             do { _ = try await store.act(device, Action(id: UUID(), target: .widget(id), input: input), arrival: Double(now)) }
             catch let error as APIError { log("The simulated widget tap was refused: \(error.code.rawValue): \(error.message)") }
         }
-        let initial = try await layout()
-        for name in initial.buttons.keys.sorted() where try await layout().buttons[name] != nil {
+        guard let initial = try await layout() else { return }
+        for name in initial.buttons.keys.sorted() where try await layout()?.buttons[name] != nil {
             try await press(.button(name))
         }
         for path in initial.toggles.keys.sorted() {
-            if let isOn = try await layout().toggles[path] {
+            if let isOn = try await layout()?.toggles[path] {
                 try await press(.toggle(path, isOn: !isOn))
             }
         }
