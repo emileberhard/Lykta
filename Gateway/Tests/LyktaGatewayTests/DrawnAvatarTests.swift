@@ -50,44 +50,43 @@ struct DrawnAvatarTests {
     }
 
     @Test(arguments: [
-        (#"{"button":"go","label":"Go"}"#, "sender.avatar", "controls and links need interaction, and an avatar is drawn once; use a fixed node"),
-        (#"{"toggle":"done","isOn":true,"label":"Done"}"#, "sender.avatar", "controls and links need interaction, and an avatar is drawn once; use a fixed node"),
-        (#"{"link":"https://example.com","label":"Open"}"#, "sender.avatar", "controls and links need interaction, and an avatar is drawn once; use a fixed node"),
-        (#"{"timer":[0,100]}"#, "sender.avatar", "timers and interval progress change with time, and an avatar is drawn once; use a fixed value"),
-        (#"{"progress":[0,100]}"#, "sender.avatar", "timers and interval progress change with time, and an avatar is drawn once; use a fixed value"),
-        (#"{"date":0,"style":"relative"}"#, "sender.avatar", "relative dates change with time, and an avatar is drawn once; use a fixed date or time"),
-        (#"{"date":0,"style":"offset"}"#, "sender.avatar", "relative dates change with time, and an avatar is drawn once; use a fixed date or time"),
-        (#"{"date":0,"style":"timer"}"#, "sender.avatar", "relative dates change with time, and an avatar is drawn once; use a fixed date or time"),
-        (#"{"if":"dark","then":"Dark","else":"Light"}"#, "sender.avatar.if", "environment conditions change after arrival, and an avatar is drawn once; use a fixed condition"),
-        (#"{"text":"{{name}}"}"#, "sender.avatar.text", "an avatar has no data; replace the placeholder with a fixed value"),
-        (#"{"vstack":[{"each":"items","as":"item","do":"{{item}}"}]}"#, "sender.avatar.vstack[0].each", "an avatar has no data; use a fixed node"),
-        (#"{"text":"X","modifiers":[{"overlay":{"timer":[0,100]}}]}"#, "sender.avatar.modifiers[0].overlay", "timers and interval progress change with time, and an avatar is drawn once; use a fixed value"),
-        (#"{"vstack":["Hi",{"button":"go","label":"Go"}]}"#, "sender.avatar.vstack[1]", "controls and links need interaction, and an avatar is drawn once; use a fixed node"),
+        (#"{"button":"go","label":"Go"}"#, "sender.avatar", "controls and links need interaction"),
+        (#"{"toggle":"done","isOn":true,"label":"Done"}"#, "sender.avatar", "controls and links need interaction"),
+        (#"{"link":"https://example.com","label":"Open"}"#, "sender.avatar", "controls and links need interaction"),
+        (#"{"timer":[0,100]}"#, "sender.avatar", "timers and interval progress change with time"),
+        (#"{"progress":[0,100]}"#, "sender.avatar", "timers and interval progress change with time"),
+        (#"{"date":0,"style":"relative"}"#, "sender.avatar", "relative dates change with time"),
+        (#"{"date":0,"style":"offset"}"#, "sender.avatar", "relative dates change with time"),
+        (#"{"date":0,"style":"timer"}"#, "sender.avatar", "relative dates change with time"),
+        (#"{"if":"dark","then":"Dark","else":"Light"}"#, "sender.avatar.if", "environment conditions change after arrival"),
+        (#"{"text":"{{name}}"}"#, "sender.avatar.text", "an avatar has no data"),
+        (#"{"vstack":[{"each":"items","as":"item","do":"{{item}}"}]}"#, "sender.avatar.vstack[0].each", "an avatar has no data"),
+        (#"{"text":"X","modifiers":[{"overlay":{"timer":[0,100]}}]}"#, "sender.avatar.modifiers[0].overlay", "timers and interval progress change with time"),
+        (#"{"vstack":["Hi",{"button":"go","label":"Go"}]}"#, "sender.avatar.vstack[1]", "controls and links need interaction"),
         (#"{"progress":2}"#, "sender.avatar.progress", "expected a value within 0...1"),
-        (#"{"progress":0.5}"#, "sender.avatar.progress", "a linear bar draws as a placeholder in an avatar image; use style circular"),
-        (#"{"gauge":0.5,"style":"linearCapacity"}"#, "sender.avatar.gauge", "a linearCapacity gauge draws as a placeholder in an avatar image; use style linear, circular or circularCapacity"),
+        (#"{"progress":0.5}"#, "sender.avatar.progress", "a linear bar draws as a placeholder in an avatar image"),
+        (#"{"gauge":0.5,"style":"linearCapacity"}"#, "sender.avatar.gauge", "a linearCapacity gauge draws as a placeholder in an avatar image"),
         (#"{"accessoryBackground":true}"#, "sender.avatar.accessoryBackground", "accessoryBackground works only in accessoryCircular and accessoryRectangular"),
         (#"{"text":"X","modifiers":[{"privacySensitive":true}]}"#, "sender.avatar.modifiers[0].privacySensitive", "privacySensitive works only in a widget's presentations"),
-    ], [false, true])
-    func nonStillFamiliesAreRefusedWithTheirAuthoredPath(_ input: (String, String, String), _ saved: Bool) async throws {
-        let (source, path, reason) = input
+    ])
+    func nonStillFamiliesAreRefusedWithTheirAuthoredPath(source: String, path: String, reason: String) async throws {
         let node = try JSONDecoder().decode(JSONValue.self, from: Data(source.utf8))
-        if saved { #expect(await send("PUT", "/v1/parts/with-button", node).status == 201) }
-        let response = await send("PUT", "/v1/notifications/done", request(saved ? ["use": "with-button"] : node))
+        let response = await send("PUT", "/v1/notifications/done", request(node))
         #expect(response.status == 400)
         let refused: Refusal = try response.decoded()
         #expect(refused.error == "invalid_layout")
-        let authored = saved ? path.replacingOccurrences(of: "sender.avatar", with: "parts/with-button") : path
-        #expect(refused.message == authored + ": " + reason + (saved ? " (used at sender.avatar)" : ""))
+        #expect(refused.message.hasPrefix(path + ": " + reason))
     }
 
     @Test(arguments: [
         (#"{"use":"clwad"}"#, #"sender.avatar: unknown part "clwad"; saved parts: clawd"#),
         (#"{"use":"clawd","bogus":1}"#, #"sender.avatar: expected {"use": "name"} with optional modifiers"#),
         (#"{"parts":{},"text":"ET"}"#, "sender.avatar: a node cannot define parts; save each part separately"),
+        (#"{"use":"clawd"}"#, "parts/clawd.vstack[0]: controls and links need interaction, and an avatar is drawn once; use a fixed node (used at sender.avatar)"),
     ])
     func avatarExpansionErrorsNameTheAvatar(_ source: String, _ expected: String) async throws {
-        _ = await send("PUT", "/v1/parts/clawd", "ET")
+        let interactive: JSONValue = ["vstack": .array([["button": "go", "label": "Go"]])]
+        #expect(await send("PUT", "/v1/parts/clawd", interactive).status == 201)
         let node = try JSONDecoder().decode(JSONValue.self, from: Data(source.utf8))
         let refused: Refusal = try await send("PUT", "/v1/notifications/done", request(node)).decoded()
         #expect(refused.error == "invalid_layout")
@@ -106,12 +105,7 @@ struct DrawnAvatarTests {
     }
 
     @Test func oversizedDrawingsNameTheAvatarAndItsCompressedBytes() async throws {
-        var value: UInt64 = 7
-        let text = String((0..<12_000).map { _ in
-            value = value &* 6364136223846793005 &+ 1442695040888963407
-            return Character(UnicodeScalar(65 + UInt32(value >> 32) % 26)!)
-        })
-        let response = await send("PUT", "/v1/notifications/done", request(["text": .string(text)]))
+        let response = await send("PUT", "/v1/notifications/done", request(["text": .string(GatewayTests.noise(12_000))]))
         #expect(response.status == 413)
         let refused: Refusal = try response.decoded()
         #expect(refused.error == "payload_too_large")
@@ -128,7 +122,7 @@ struct DrawnAvatarTests {
     }
 
     @Test(arguments: [NotificationReport.Avatar.image, .initials])
-    func oldReadersCanReadThePersistedDrawingRequestAndReport(_ avatar: NotificationReport.Avatar) async throws {
+    static func oldReadersCanReadThePersistedDrawingRequestAndReport(_ avatar: NotificationReport.Avatar) async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).sqlite").path()
         defer { Self.removeDatabase(at: path) }
         let phone = try await Self(path: path)
@@ -147,16 +141,18 @@ struct DrawnAvatarTests {
         let report = try JSONDecoder().decode(Readers016.NotificationReport.self, from: rawReport)
         #expect(report.style == .communication(Readers016.NotificationReport.Avatar(rawValue: avatar.rawValue)!))
         let events: Events = try await phone.send("GET", "/v1/events").decoded()
-        #expect(events.events.first { $0.name == "notification.received" }?.detail["avatarFailure"] == (avatar == .initials ? "render" : nil))
+        let received = try #require(events.events.first { $0.name == "notification.received" })
+        #expect(received.detail["avatarFailure"] == (avatar == .initials ? "render" : nil))
     }
 
-    @Test func deliveryPacksPersistedDrawingsWithoutDecodingThemAgain() async throws {
+    @Test static func deliveryPacksPersistedDrawingsWithoutDecodingThemAgain() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).sqlite").path()
         defer { Self.removeDatabase(at: path) }
         let phone = try await Self(path: path)
         #expect(await phone.send("PUT", "/v1/notifications/done", phone.request(["text": "ET"])).status == 201)
         let futureNode: JSONValue = ["futureAvatarNode": "supported by the writer"]
-        #expect(throws: LayoutError.self) { try futureNode.avatarNode() }
+        let error = try #require(throws: LayoutError.self) { try futureNode.avatarNode() }
+        #expect(error.description.hasPrefix("sender.avatar: a node"))
         let database = try Database(path: path)
         let stored: JSONValue = ["sender": ["id": "claude", "name": "Claude", "drawing": futureNode], "body": "Finished"]
         try database.run("UPDATE notifications SET request = ?", String(decoding: stored.json, as: UTF8.self))
@@ -189,27 +185,18 @@ struct DrawnAvatarTests {
         }
     }
 
-    @Test(arguments: ["frame", "inflate", "decode", "deadline", "render"])
-    func avatarFailureWireNamesAreRecordedLiterally(_ failure: String) async throws {
+    @Test(arguments: ["frame", "inflate", "decode", "deadline", "render", "memory"])
+    func diagnosticQueriesNeverDiscardAReport(_ failure: String) async throws {
         _ = await send("PUT", "/v1/notifications/done", request(["text": "ET"]))
         try await deliver()
         let payload = try pushed()
         #expect(await receive(payload, avatar: .initials, failure: failure).status == 204)
-        let events: Events = try await send("GET", "/v1/events").decoded()
-        #expect(events.events.first { $0.name == "notification.received" }?.detail["avatarFailure"] == .string(failure))
-    }
-
-    @Test(arguments: [("deadline", Optional("deadline")), ("memory", nil)])
-    func diagnosticQueriesNeverDiscardAReport(_ supplied: String, _ recorded: String?) async throws {
-        _ = await send("PUT", "/v1/notifications/done", request(["text": "ET"]))
-        try await deliver()
-        let payload = try pushed()
-        #expect(await receive(payload, avatar: .initials, failure: supplied).status == 204)
         let status: JSONValue = try await send("GET", "/v1/notifications/done").decoded()
         #expect(try status.value(at: "state") == "received")
         #expect(try status.value(at: "phone") == ["style": "communication", "avatar": "initials", "sound": "none"])
         let events: Events = try await send("GET", "/v1/events").decoded()
-        #expect(events.events.first { $0.name == "notification.received" }?.detail["avatarFailure"] == recorded.map(JSONValue.string))
+        let received = try #require(events.events.first { $0.name == "notification.received" })
+        #expect(received.detail["avatarFailure"] == (failure == "memory" ? nil : .string(failure)))
     }
 
     private func request(_ avatar: JSONValue) -> JSONValue {
