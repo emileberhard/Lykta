@@ -4,108 +4,96 @@ import Testing
 @testable import LyktaGateway
 
 struct SimulatedPhoneTests {
-    private struct Shown: Decodable, Equatable {
-        let state: String
-        let device: String?
-        let layoutReadable: Bool?
+    private let store: Store
+    private let phone: SimulatedPhone
+    private let api: API
+    private let now = Int(Date().timeIntervalSince1970)
+
+    init() async throws {
+        store = try Store(path: ":memory:")
+        phone = try await SimulatedPhone(store: store, now: now)
+        api = API(store: store, maximumDevices: 1, maximumLiveActivities: 5, environments: phone.environments,
+                  enrolment: Enrolment(appID: "simulated"), version: nil, shutdown: Shutdown(), renders: RenderQueue(workerTokenHash: nil))
+    }
+
+    private func request(_ method: String, _ path: String, _ body: JSONValue? = nil) async -> HTTPResponse {
+        await api.handle(HTTPRequest(method: method, target: path,
+                                    headers: ["authorization": "Bearer \(SimulatedPhone.credentials.agentToken)"], body: body?.json ?? []))
+    }
+
+    private func wait<T: Decodable>(for path: String, until ready: (T) -> Bool) async throws -> T {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while true {
+            let seen = store.changes.generation
+            let detail: T = try await request("GET", path).decoded()
+            if ready(detail) { return detail }
+            let remaining = deadline - ContinuousClock.now
+            try #require(remaining > .zero, "Timed out waiting for \(path), last response was \(detail)")
+            try await store.changes.wait(since: seen, timeout: remaining)
+        }
     }
 
     @Test func showsUpdatesAndEndsWhatAnAgentStarts() async throws {
-        let store = try Store(path: ":memory:")
-        let now = Int(Date().timeIntervalSince1970)
-        let phone = try await SimulatedPhone(store: store, now: now)
-        let api = API(store: store, maximumDevices: 1, maximumLiveActivities: 5, environments: phone.environments,
-                      enrolment: Enrolment(appID: "simulated"), version: nil, shutdown: Shutdown(), renders: RenderQueue(workerTokenHash: nil))
-        var time = now
-
-        func request(_ method: String, _ body: JSONValue? = nil) async {
-            let response = await api.handle(HTTPRequest(method: method, target: "/v1/activities/build",
-                                                         headers: ["authorization": "Bearer \(SimulatedPhone.credentials.agentToken)"],
-                                                         body: body?.json ?? []))
-            #expect(response.status == 200, "\(String(decoding: response.body, as: UTF8.self))")
+        struct Shown: Decodable, Equatable {
+            let state: String
+            let device: String?
+            let layoutReadable: Bool?
         }
-
-        func deliver() async throws {
-            time += 1
-            try await deliverClaimed(store, phone, at: time)
-        }
-
+        let path = "/v1/activities/build"
         func shown(_ expected: Shown) async throws {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-            var shown: Shown
-            repeat {
-                try await Task.sleep(for: .milliseconds(100))
-                shown = try await api.handle(HTTPRequest(method: "GET", target: "/v1/activities/build",
-                                                         headers: ["authorization": "Bearer \(SimulatedPhone.credentials.agentToken)"],
-                                                         body: [])).decoded()
-            } while shown != expected && ContinuousClock.now < deadline
-            #expect(shown == expected)
+            _ = try await wait(for: path) { $0 == expected }
         }
 
-        await request("PUT", GatewayTests.start)
-        try await deliver()
+        #expect(await request("PUT", path, GatewayTests.start).status == 200)
+        try await deliverClaimed(store, phone, at: now)
         try await shown(Shown(state: "live", device: "active", layoutReadable: true))
-        await request("PUT", ["layout": GatewayTests.layout("{{step}}"), "data": ["step": "Build"]])
-        try await deliver()
-        await request("PUT", ["layout": GatewayTests.layout("{{step}}"), "data": ["step": "Test"]])
-        await request("DELETE")
-        try await deliver()
+
+        #expect(await request("PUT", path, ["data": ["step": "Build"]]).status == 200)
+        try await deliverClaimed(store, phone, at: now + 1)
+        #expect(await request("PUT", path, ["data": ["step": "Test"]]).status == 200)
+        #expect(await request("DELETE", path).status == 200)
+        try await deliverClaimed(store, phone, at: now + 2)
         try await shown(Shown(state: "ended", device: "ended", layoutReadable: true))
+
+        let events: Events = try await request("GET", "/v1/events").decoded()
+        let shownContent = events.events.filter { $0.name == "activity.content" }.compactMap { $0.detail["fingerprint"] }
+        let updates = events.events.filter { $0.name == "activity.put" }.dropFirst().compactMap { $0.detail["fingerprint"] }
+        #expect(shownContent.count == 2)
+        #expect(shownContent == updates)
+    }
+
+    private struct Widget: Decodable {
+        let revision: Int
+        let delivery: String
+        let placed: [WidgetLayout.Family]
+        let data: JSONValue
     }
 
     @Test func placesNewWidgetsAndFetchesTheirUpdatesWhenPushed() async throws {
-        struct Widget: Decodable {
-            let revision: Int
-            let delivery: String
-            let placed: [WidgetLayout.Family]
-        }
-        let store = try Store(path: ":memory:")
-        let now = Int(Date().timeIntervalSince1970)
-        let phone = try await SimulatedPhone(store: store, now: now)
-        let api = API(store: store, maximumDevices: 1, maximumLiveActivities: 5, environments: phone.environments,
-                      enrolment: Enrolment(appID: "simulated"), version: nil, shutdown: Shutdown(), renders: RenderQueue(workerTokenHash: nil))
-        func request(_ method: String, _ body: JSONValue? = nil) async -> HTTPResponse {
-            await api.handle(HTTPRequest(method: method, target: "/v1/widgets/steps",
-                                         headers: ["authorization": "Bearer \(SimulatedPhone.credentials.agentToken)"], body: body?.json ?? []))
-        }
-        #expect(await request("PUT", ["title": "Steps", "layout": ["systemSmall": ["text": "{{steps}}"]], "data": ["steps": "10"]]).status == 201)
-        let deadline = ContinuousClock.now + .seconds(5)
-        var shown: Widget
-        repeat {
-            try await Task.sleep(for: .milliseconds(100))
-            shown = try await request("GET").decoded()
-        } while shown.delivery != "fetched" && ContinuousClock.now < deadline
-        #expect(shown.delivery == "fetched")
-        #expect(shown.placed == [.systemSmall])
-        #expect(await request("PUT", ["data": ["steps": "20"]]).status == 200)
+        let path = "/v1/widgets/steps"
+        let body: JSONValue = ["title": "Steps", "layout": ["systemSmall": ["text": "{{steps}}"]], "data": ["steps": "10"]]
+        #expect(await request("PUT", path, body).status == 201)
+        let placed: Widget = try await wait(for: path) { $0.delivery == "fetched" }
+        #expect(placed.placed == [.systemSmall])
+        #expect(await request("PUT", path, ["data": ["steps": "20"]]).status == 200)
         try await deliverClaimed(store, phone, at: now + 1)
-        let updated: Widget = try await request("GET").decoded()
+        let updated: Widget = try await request("GET", path).decoded()
         #expect(updated.revision == 2)
         #expect(updated.delivery == "fetched")
     }
 
     @Test func pressesEachNewWidgetsControlsOnceAndFetchesTheChangedData() async throws {
-        let store = try Store(path: ":memory:")
-        let now = Int(Date().timeIntervalSince1970)
-        let phone = try await SimulatedPhone(store: store, now: now)
-        let device = try #require(await store.device(secret: SimulatedPhone.credentials.deviceSecret))
+        let path = "/v1/widgets/water"
         let body: JSONValue = ["title": "Water", "layout": ["systemSmall": ["vstack": .array([
             ["button": "drink", "label": "Drink", "add": ["count": .number(1)]],
             ["toggle": "done", "label": "Done"]
         ])]], "data": ["count": .number(0), "done": .bool(false)]]
-        let request = try JSONDecoder().decode(WidgetRequest.self, from: Data(body.json))
-        _ = try await store.putWidget(device, name: Name(rawValue: "water")!, request: request, now: now)
-        let deadline = ContinuousClock.now + .seconds(5)
-        var detail: WidgetDetail
-        repeat {
-            try await Task.sleep(for: .milliseconds(100))
-            detail = try await store.widgetDetail(device, name: Name(rawValue: "water")!, now: now)
-        } while (detail.status.revision < 3 || detail.status.delivery != .fetched) && ContinuousClock.now < deadline
+        #expect(await request("PUT", path, body).status == 201)
+        let detail: Widget = try await wait(for: path) { $0.revision == 3 && $0.delivery == "fetched" }
         #expect(detail.data == ["count": .number(1), "done": .bool(true)])
-        #expect(detail.status.revision == 3)
+        let device = try #require(await store.device(secret: SimulatedPhone.credentials.deviceSecret))
         #expect(try await store.actions(device, after: 0, limit: 10).count == 2)
         _ = try await phone.reloadWidgets(deviceToken: PushToken(Data(repeating: 9, count: 32)), environment: .development, id: UUID())
         #expect(try await store.actions(device, after: 0, limit: 10).count == 2)
     }
-
 }

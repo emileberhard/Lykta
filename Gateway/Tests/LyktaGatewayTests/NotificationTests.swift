@@ -46,8 +46,10 @@ struct NotificationTests {
     }
 
     @Test func aWaitingPutAnswersWithApplesOutcome() async throws {
+        let seen = store.changes.generation
         async let sent = send("PUT", "/v1/notifications/done?wait=5", body: Self.printer)
-        try await deliverOnceClaimable(store, push, at: now)
+        try await store.changes.requireChange(since: seen)
+        try await deliver(at: now)
         let response = try await sent
         #expect(response.status == 201)
         #expect(try response.decoded() as Notified == Notified(state: "sent", error: nil, banners: "temporary"))
