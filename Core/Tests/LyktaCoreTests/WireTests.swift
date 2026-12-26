@@ -48,8 +48,9 @@ struct WireTests {
     }
 
     @Test(arguments: ["~1", "~1em*q5{[@3`;*3", "~1em*q5{[@3`;*3U&@VG|6tYJK)/C}"])
-    func malformedCompactLayoutsFailToDecode(layout: String) {
-        #expect(throws: DecodingError.self) { try decode(title: "Boarding", layout: layout) }
+    func malformedCompactLayoutsFailToDecode(layout: String) throws {
+        let error = try #require(throws: DecodingError.self) { try decode(title: "Boarding", layout: layout) }
+        #expect(LayoutError(error).description == "layout: invalid compact layout")
     }
 
     @Test func unreadableCompactContentStillReportsItsFingerprint() throws {
@@ -67,10 +68,6 @@ struct WireTests {
     }
 
     private func decode(title: String, layout: String) throws -> LyktaActivity.ContentState {
-        try JSONDecoder().decode(LyktaActivity.ContentState.self, from: JSONValue.object(["title": .string(title), "layout": .string(layout)]).json.data)
+        try JSONDecoder().decode(LyktaActivity.ContentState.self, from: Data(JSONValue.object(["title": .string(title), "layout": .string(layout)]).json))
     }
-}
-
-private extension Array where Element == UInt8 {
-    var data: Data { Data(self) }
 }

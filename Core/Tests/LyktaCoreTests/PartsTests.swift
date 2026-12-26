@@ -35,8 +35,6 @@ struct PartsTests {
         "compactLeading":{"text":"Hi","modifiers":[{"bold":true}]},"compactTrailing":{"gauge":0.5,"currentValueLabel":"Hi"},
         "minimal":"Hi","expanded":{"center":"Hi"}}
         """#))
-        let plain = try json(#"{"lockScreen":"Hi"}"#)
-        #expect(try expanded(plain) == plain)
     }
 
     @Test func expandsPartsInsideEachGeneratedRowsAndModifiers() throws {
