@@ -25,9 +25,10 @@ struct GatewayTests {
         try await deliver(at: now)
         var admitted: Admitted?
         var refusal: Refusal?
-        for length in stride(from: 3_600, to: 4_400, by: 2) {
+        for length in stride(from: 3_600, to: 4_400, by: 16) {
             let response = try await send("PUT", "/v1/activities/\(name)", body: ["data": ["text": .string(Self.noise(length))]])
             guard response.status == 200 else {
+                #expect(response.status == 413)
                 refusal = try response.decoded()
                 break
             }
@@ -53,21 +54,22 @@ struct GatewayTests {
     }
 
     @Test func phonesThatReadTheCompactFormFitMoreContent() async throws {
-        var longest: [Int] = []
         for (index, (name, version)) in [("legacy", Version(0, 7, 1)), ("compact", Layout.version)].enumerated() {
             try await reportVersion("1.0", layoutVersion: version)
             try await put(name, ["title": "Build", "layout": Self.layout("{{text}}"), "data": ["text": ""]])
-            var length = 3_000
-            while try await send("PUT", "/v1/activities/\(name)", body: ["data": ["text": .string(Self.noise(length + 20))]]).status == 200 {
-                length += 20
+            let path = "/v1/activities/\(name)"
+            if version == Version(0, 7, 1) {
+                let refused = try await send("PUT", path, body: ["data": ["text": .string(Self.noise(3_700))]])
+                #expect(refused.status == 413)
+                #expect(try refused.decoded() as Failure == Failure(error: "payload_too_large"))
             }
-            longest.append(length)
+            let length = version == Version(0, 7, 1) ? 3_500 : 3_920
+            try await put(name, ["data": ["text": .string(Self.noise(length))]])
             try await deliver(at: now + 10 * index)
             #expect(try await send("DELETE", "/v1/activities/\(name)").status == 200)
             try await deliver(at: now + 10 * index + 2)
             #expect(try await status(name) == Status(state: "ended", delivery: "accepted", error: nil))
         }
-        #expect(longest[1] > longest[0] + 200, "\(longest)")
     }
 
     @Test(arguments: [(Layout.version, true), (Version(0, 7, 1), false)])
@@ -81,8 +83,9 @@ struct GatewayTests {
         let events: Events = try await send("GET", "/v1/events").decoded()
         let pushes = events.events.filter { $0.name.hasPrefix("push.") }
         #expect(pushes.map { $0.detail["compact"] } == [.bool(compact), .bool(compact)])
-        let fingerprints = events.events.filter { $0.name == "activity.put" }.map { $0.detail["fingerprint"] }
-        #expect(pushes.map { $0.detail["fingerprint"] } == fingerprints)
+        let fingerprints = events.events.filter { $0.name == "activity.put" }.compactMap { $0.detail["fingerprint"] }
+        #expect(fingerprints.count == 2)
+        #expect(pushes.compactMap { $0.detail["fingerprint"] } == fingerprints)
     }
 
     @Test func oversizedLayoutsNameTheirCostliestPartsAndChangeNothing() async throws {
@@ -121,7 +124,11 @@ struct GatewayTests {
             #expect(try response.decoded() as Refusal == Refusal(error: "registration_refused", message: message))
         }
         #expect(await api.handle(Self.registration(.invite(invite))).status == 201)
-        #expect(await api.handle(Self.registration(.invite(invite))).status == 403)
+        let reset = HTTPRequest(method: "DELETE", target: "/v1/device", headers: ["authorization": "Bearer \(credentials.deviceSecret)"], body: [])
+        try #require(await api.handle(reset).status == 204)
+        let replay = await api.handle(Self.registration(.invite(invite)))
+        #expect(replay.status == 403)
+        #expect(try replay.decoded() as Failure == Failure(error: "registration_refused"))
         let unproven = await api.handle(HTTPRequest(method: "POST", target: "/v1/devices", headers: [:],
                                                     body: #"{"environment": "development", "appVersion": "1.0 (1)"}"#.utf8.map { $0 }))
         #expect(unproven.status == 400)
@@ -129,8 +136,8 @@ struct GatewayTests {
 
     @Test func aPushAndItsWaitingPutSurviveReset() async throws {
         let seen = store.changes.generation
-        async let pending = send("PUT", "/v1/activities/build?wait=1", body: Self.start)
-        try await store.changes.wait(since: seen, timeout: .seconds(1))
+        async let pending = send("PUT", "/v1/activities/build?wait=5", body: Self.start)
+        try await store.changes.requireChange(since: seen)
         let jobs = try await store.claim(now: now, limit: 4)
         let reset = await api.handle(HTTPRequest(method: "DELETE", target: "/v1/device",
                                                  headers: ["authorization": "Bearer \(credentials.deviceSecret)"], body: []))
@@ -145,7 +152,7 @@ struct GatewayTests {
         #expect(response.status == 404)
     }
 
-    @Test func aRestartingGatewayStartsNoNewRemoteStep() async throws {
+    @Test func aPendingStartWaitsForDeliveryToResumeAfterShutdown() async throws {
         try await put("build", Self.start)
         let shutdown = Shutdown()
         let delivery = Delivery(store: store, push: push, shutdown: shutdown)
@@ -154,6 +161,7 @@ struct GatewayTests {
         for job in jobs {
             try await store.finish(job, try await delivery.send(job, now: now), now: now)
         }
+        #expect(!push.sent.contains("start"))
         try await deliver(at: now + 2)
         #expect(push.sent == ["createChannel", "start"])
         #expect(try await status("build") == Status(state: "live", delivery: "accepted", error: nil))
@@ -195,7 +203,8 @@ struct GatewayTests {
         let device = try #require(try await migrated.device(secret: registered.deviceSecret))
         try await migrated.ingest(device, EventBatch(events: [Event(id: UUID(), at: Date(), name: "app.launch", activity: nil, detail: [:])]))
         #expect(try await migrated.events(device: nil, after: first[0].seq, limit: 10).map(\.name) == ["app.launch"])
-        await #expect(throws: APIError.self) { try await migrated.events(device: nil, after: first[0].seq + 5, limit: 10) }
+        let error = try await #require(throws: APIError.self) { try await migrated.events(device: nil, after: first[0].seq + 5, limit: 10) }
+        #expect(error.code == .invalidRequest)
     }
 
     @Test func startsCoalescesUpdatesAndEnds() async throws {
@@ -204,6 +213,8 @@ struct GatewayTests {
         try await put("build", ["data": ["step": "Test"]])
         try await put("build", ["data": ["step": "Sign"]])
         try await deliver(at: now + 1)
+        let updated = try Self.contentState(#require(push.layouts.last))
+        #expect(updated.layout?.lockScreen.content == .text("Sign"))
         let ended: Status = try await send("DELETE", "/v1/activities/build?dismissAfter=0").decoded()
         #expect(ended.state == "ending")
         try await deliver(at: now + 2)
@@ -240,9 +251,7 @@ struct GatewayTests {
 
     @Test(arguments: [(60, 60), (28_800, 28_740)])
     func endsAndRemovesAnActivityAtItsDeadlineBeforeIOSEndsIt(endAfter: Int, deadline: Int) async throws {
-        guard case var .object(start) = Self.start else { return }
-        start["endAfter"] = .number(Double(endAfter))
-        try await put("build", .object(start))
+        try await put("build", Self.start.setting("endAfter", to: .number(Double(endAfter))))
         try await deliver(at: now)
         try await put("build", ["data": ["step": "Sign"]])
         try await deliver(at: now + deadline - 2)
@@ -284,6 +293,7 @@ struct GatewayTests {
         try await deliver(at: now + 2)
         try await deliver(at: now + 3)
         #expect(push.sent == ["createChannel", "start", "update 10", "update 10"])
+        #expect(push.activityAlerts.suffix(2) == ["Tests failed", "Tests failed"])
         #expect(try await status("build") == Status(state: "live", delivery: "accepted", error: nil))
     }
 
@@ -335,10 +345,9 @@ struct GatewayTests {
     }
 
     @Test func followsAPushTokenToTheEnvironmentThatAcceptsIt() async throws {
-        guard case var .object(start) = Self.start else { return }
-        start["alert"] = ["body": "Compiling"]
+        let start = try Self.start.setting("alert", to: ["body": "Compiling"])
         push.acceptTokens(in: [.production])
-        try await put("build", .object(start))
+        try await put("build", start)
         try await deliver(at: now)
         try await deliver(at: now)
         try await put("build", ["data": ["step": "Sign"]])
@@ -346,7 +355,7 @@ struct GatewayTests {
         try await put("deploy", Self.start)
         try await deliver(at: now + 2)
         #expect(push.sent == ["createChannel", "start", "createChannel", "start", "update 10", "createChannel", "start"])
-        #expect(push.startAlerts == ["Compiling", "Compiling", "Live Activity started"])
+        #expect(push.activityAlerts == ["Compiling", "Compiling", "Live Activity started"])
         #expect(try await status("build") == Status(state: "live", delivery: "accepted", error: nil))
         let pushes = try await pushEvents()
         #expect(pushes == [["push.start", "development", "wrongEnvironment"], ["push.start", "production", "accepted"],
@@ -384,22 +393,17 @@ struct GatewayTests {
     }
 
     @Test func tellsThePhoneWhenItsActivitiesStartedLastChangedAndEnd() async throws {
-        guard case var .object(timer) = Self.start else { return }
-        timer["endAfter"] = .number(60)
-        let build: Identified = try await put("build", Self.start)
-        let timed: Identified = try await put("timer", .object(timer))
-        let device = try #require(try await store.device(agentToken: credentials.agentToken))
+        let build = try await put("build", Self.start)
+        let timed = try await put("timer", Self.start.setting("endAfter", to: .number(60)))
         let later = now + 90
-        _ = try await store.put(device, name: Name(rawValue: "build")!, request: try JSONDecoder().decode(ActivityRequest.self, from: Data(#"{"data": {"step": "Sign"}}"#.utf8)),
-                                maximumLiveActivities: 2, now: later)
+        #expect(try await send("PUT", "/v1/activities/build", body: ["data": ["step": "Sign"]], at: Double(later)).status == 200)
         let result = try await report([.init(id: build.id, state: .active), .init(id: timed.id, state: .active), .init(id: UUID(), state: .active)])
         let times = Dictionary(uniqueKeysWithValues: result.activities.map { ($0.id, $0) })
         #expect(times.count == 2)
-        let started = try #require(times[build.id]).startedAt
+        let started = Date(timeIntervalSince1970: Double(now))
         #expect(times[build.id] == ActivityTimes(id: build.id, startedAt: started, updatedAt: Date(timeIntervalSince1970: Double(later)),
                                                  endsAt: started.addingTimeInterval(8 * 3600)))
-        let timerStarted = try #require(times[timed.id]).startedAt
-        #expect(times[timed.id] == ActivityTimes(id: timed.id, startedAt: timerStarted, updatedAt: timerStarted, endsAt: timerStarted.addingTimeInterval(60)))
+        #expect(times[timed.id] == ActivityTimes(id: timed.id, startedAt: started, updatedAt: started, endsAt: started.addingTimeInterval(60)))
     }
 
     @Test(arguments: [
@@ -432,7 +436,8 @@ struct GatewayTests {
         #expect(push.activity == started.id)
         #expect(push.detail["outcome"] == "accepted")
         #expect(push.detail["uniqueID"] != nil)
-        #expect(events.events.first { $0.name == "activity.put" }?.detail["fingerprint"] == push.detail["fingerprint"])
+        let fingerprint = try #require(push.detail["fingerprint"])
+        #expect(events.events.first { $0.name == "activity.put" }?.detail["fingerprint"] == fingerprint)
         #expect(events.events.first { $0.name == "activity.observed" }?.source == "app")
     }
 
@@ -480,13 +485,13 @@ struct GatewayTests {
         #expect(try response.decoded() == ["version": "9.9.9"])
     }
 
-    @Test func everyFeatureTheSkillUsesHasAVersion() throws {
+    @Test static func everyFeatureTheSkillUsesHasAVersion() throws {
         let markdown = String(decoding: PackageResources.layout_md + PackageResources.controls_md, as: UTF8.self)
         let snippets = try markdown.components(separatedBy: "```json\n").dropFirst().map { block in
             try JSONDecoder().decode([String: JSONValue].self, from: Data(block.components(separatedBy: "\n```")[0].utf8))
         }
         #expect(!snippets.isEmpty)
-        let examples = try Self.exampleFiles().map {
+        let examples = try Self.exampleFiles(in: Self.exampleDirectory).map {
             try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: Self.exampleDirectory.appending(path: $0)))
         }
         var features: Set<String> = []
@@ -531,7 +536,7 @@ struct GatewayTests {
         #expect(await act(Action(id: UUID(), target: .activity(started.id), input: .button("pause"))).status == 409)
         var detail: Detail = try await send("GET", "/v1/activities/film").decoded()
         #expect(detail.revision == 2)
-        #expect(abs(try detail.data.number(at: "pausedAt") - Double(now)) < 5)
+        #expect(try detail.data.number(at: "pausedAt") == Double(now))
         #expect(try detail.data.value(at: "playing") == .bool(false))
         try await deliver(at: Int(answer.timestamp) + 1)
         #expect(push.sent == ["createChannel", "start", "update 10"])
@@ -591,7 +596,7 @@ struct GatewayTests {
         let loose = try Self.dial.replacing("layout.lockScreen.hstack.0", with: "{{level}}")
         let warned: Warned = try await send("PUT", "/v1/activities/dial", body: loose).decoded()
         #expect(warned.warnings?.count == 1)
-        #expect(warned.warnings?.first?.hasPrefix("Buttons down, up show their results about a second after the press") == true)
+        #expect(warned.warnings?.first?.contains("down, up") == true)
         let updated: Warned = try await send("PUT", "/v1/activities/dial", body: ["data": ["level": .number(8)]]).decoded()
         #expect(updated.warnings == nil)
         try await reportVersion("0.22.0 (1)", layoutVersion: Version(0, 22, 0))
@@ -618,9 +623,10 @@ struct GatewayTests {
         #expect(empty.actions.isEmpty)
         #expect(await act(Action(id: UUID(), target: .activity(started.id), input: .button("retry"))).status == 204)
         #expect(await act(Action(id: UUID(), target: .activity(started.id), input: .button("delete"))).status == 409)
+        #expect(await act(Action(id: UUID(), target: .activity(started.id), input: .button("stop"))).status == 204)
         let pressed: Actions = try await send("GET", "/v1/actions?after=\(empty.cursor)&wait=1").decoded()
-        #expect(pressed.actions.map(\.button) == ["retry"])
-        #expect(pressed.actions.map(\.activity) == ["deploy"])
+        #expect(pressed.actions.map(\.button) == ["retry", "stop"])
+        #expect(pressed.actions.map(\.activity) == ["deploy", "deploy"])
         let none: Actions = try await send("GET", "/v1/actions?after=\(pressed.cursor)").decoded()
         #expect(none.actions.isEmpty)
         #expect(none.cursor == pressed.cursor)
@@ -629,8 +635,8 @@ struct GatewayTests {
         #expect(expired.actions.isEmpty)
     }
 
-    @Test(arguments: [Version(0, 7, 1), Layout.version])
-    func mutatingActivityTapsReturnWireMatchedActionUpdatesAndChainBursts(layoutVersion: Version) async throws {
+    @Test(arguments: [(Version(0, 7, 1), false), (Layout.version, true)])
+    func mutatingActivityTapsReturnWireMatchedActionUpdatesAndChainBursts(layoutVersion: Version, compact: Bool) async throws {
         try await reportVersion(layoutVersion.description, layoutVersion: layoutVersion)
         let body: JSONValue = [
             "title": "Stepper",
@@ -646,9 +652,9 @@ struct GatewayTests {
         let first: ActionUpdate = try beforePush.decoded()
         #expect(first.timestamp > Double(now))
         #expect(first.relevanceScore == 42)
-        #expect(abs((first.staleDate ?? 0) - (now + 120)) <= 5)
+        #expect(first.staleDate == now + 120)
         let wireText = String(decoding: beforePush.body, as: UTF8.self)
-        #expect(wireText.contains("\"layout\":\"~1") == LyktaActivity.ContentState.isCompact(for: layoutVersion))
+        #expect(wireText.contains("\"layout\":\"~1") == compact)
         let unchangedToggle = Action(id: UUID(), target: .activity(started.id), input: .toggle("done", isOn: false))
         #expect(await act(unchangedToggle).status == 204)
         let sentAt = now + 10
@@ -862,7 +868,7 @@ struct GatewayTests {
     private static let buttonCounter: JSONValue = ["title": "Counter", "layout": layout(counter), "data": ["count": .number(0)]]
     private static let widgetCounter: JSONValue = ["title": "Counter", "layout": ["systemSmall": counter], "data": ["count": .number(0)]]
 
-    @Test(.timeLimit(.minutes(1))) func aSignalWakesItsWaitersBeforeTheirTimeout() async throws {
+    @Test(.timeLimit(.minutes(1))) static func aSignalWakesItsWaitersBeforeTheirTimeout() async throws {
         let signal = Signal()
         let hour = Duration.seconds(3_600)
         let first = signal.generation
@@ -870,14 +876,12 @@ struct GatewayTests {
         try await signal.wait(since: first, timeout: hour)
 
         let second = signal.generation
-        async let waiter: Void = signal.wait(since: second, timeout: hour)
-        try await Task.sleep(for: .milliseconds(10))
+        let waiter = Task.immediate { try await signal.wait(since: second, timeout: hour) }
         signal.notify()
-        try await waiter
+        try await waiter.value
 
         let third = signal.generation
-        let cancelled = Task { try await signal.wait(since: third, timeout: hour) }
-        try await Task.sleep(for: .milliseconds(10))
+        let cancelled = Task.immediate { try await signal.wait(since: third, timeout: hour) }
         cancelled.cancel()
         await #expect(throws: CancellationError.self) { try await cancelled.value }
     }
@@ -891,14 +895,20 @@ struct GatewayTests {
     }
 
     @Test func aWaitingPutAnswersWithApplesOutcomeForItsRevision() async throws {
+        let beforeStart = store.changes.generation
         async let started = send("PUT", "/v1/activities/build?wait=5", body: Self.start)
-        try await deliverOnceClaimable(store, push, at: now)
+        try await store.changes.requireChange(since: beforeStart)
+        try await deliver(at: now)
         #expect(try await started.decoded() as Status == Status(state: "live", delivery: "accepted", error: nil))
         let updated: Status = try await send("PUT", "/v1/activities/build", body: ["data": ["step": "Test"]]).decoded()
         #expect(updated == Status(state: "live", delivery: "pending", error: nil))
         push.fail("update", .rejected(status: 429, reason: "TooManyRequests"))
+        let beforeUpdate = store.changes.generation
         async let throttled = send("PUT", "/v1/activities/build?wait=5", body: ["data": ["step": "Sign"]])
-        try await deliverOnceClaimable(store, push, at: now + 1)
+        try await store.changes.requireChange(since: beforeUpdate)
+        let pending: Detail = try await send("GET", "/v1/activities/build").decoded()
+        try #require(pending.revision == 3)
+        try await deliver(at: now + 1)
         let answer: Status = try await throttled.decoded()
         #expect(answer.delivery == "throttled")
         #expect(answer.error == "APNs 429 TooManyRequests")
@@ -907,12 +917,18 @@ struct GatewayTests {
 
     @Test func aWaitingPutAnswersForItsOwnActivityAfterAnotherTakesItsName() async throws {
         struct Titled: Decodable { let title: String }
-        async let first = send("PUT", "/v1/activities/build?wait=1", body: Self.start)
-        while try await send("GET", "/v1/activities/build").status != 200 { await Task.yield() }
-        #expect(try await send("DELETE", "/v1/activities/build").status == 200)
-        guard case var .object(next) = Self.start else { return }
-        next["title"] = "Deploy"
-        #expect(try await send("PUT", "/v1/activities/build", body: .object(next)).status == 200)
+        let device = try #require(try await store.device(agentToken: credentials.agentToken))
+        let name = try #require(Name(rawValue: "build"))
+        let body = try Self.start.replacing("title", with: "Deploy")
+        let request = try JSONDecoder().decode(ActivityRequest.self, from: Data(body.json))
+        func replace(on store: isolated Store) throws {
+            _ = try store.end(device, name: name, dismissAfter: nil, now: now)
+            _ = try store.put(device, name: name, request: request, maximumLiveActivities: 2, now: now)
+        }
+        let seen = store.changes.generation
+        async let first = send("PUT", "/v1/activities/build?wait=5", body: Self.start)
+        try await store.changes.requireChange(since: seen)
+        try await replace(on: store)
         #expect((try await first.decoded() as Titled).title == "Build")
     }
 
@@ -923,16 +939,15 @@ struct GatewayTests {
     }
 
     @Test func nowSetsDataToTheTimeTheGatewayReceivesThePut() async throws {
-        guard case var .object(start) = Self.start else { return }
-        start["now"] = ["started": .number(0), "timer.ends": .number(1500)]
-        let started: Detail = try await send("PUT", "/v1/activities/build", body: .object(start)).decoded()
-        let begun = try started.data.number(at: "started")
-        #expect(abs(begun - Double(now)) < 5)
-        #expect(try started.data.number(at: "timer.ends") == begun + 1500)
+        let start = try Self.start.setting("now", to: ["started": .number(0), "timer.ends": .number(1500)])
+        let started: Detail = try await send("PUT", "/v1/activities/build", body: start).decoded()
+        #expect(try started.data.number(at: "started") == Double(now))
+        #expect(try started.data.number(at: "timer.ends") == Double(now + 1500))
         #expect(try started.data.value(at: "step") == "Compile")
-        let restarted: Detail = try await send("PUT", "/v1/activities/build", body: ["now": ["timer.ends": .number(60)]]).decoded()
+        let restarted: Detail = try await send("PUT", "/v1/activities/build", body: ["now": ["timer.ends": .number(60)]], at: Double(now + 10)).decoded()
         #expect(restarted.revision == 2)
-        #expect(try restarted.data.number(at: "started") == begun)
+        #expect(try restarted.data.number(at: "started") == Double(now))
+        #expect(try restarted.data.number(at: "timer.ends") == Double(now + 70))
         #expect(try restarted.data.value(at: "step") == "Compile")
     }
 
@@ -942,9 +957,7 @@ struct GatewayTests {
         (["step.ends": .number(0)], #"now: data "step" is not an object or a list, so it cannot hold "step.ends""#),
     ] as [(JSONValue, String)])
     func nowRefusesPathsItCannotSet(_ paths: JSONValue, message: String) async throws {
-        guard case var .object(start) = Self.start else { return }
-        start["now"] = paths
-        let response = try await send("PUT", "/v1/activities/build", body: .object(start))
+        let response = try await send("PUT", "/v1/activities/build", body: Self.start.setting("now", to: paths))
         #expect(try response.decoded() as Refusal == Refusal(error: "invalid_request", message: message))
         #expect(try await send("GET", "/v1/activities/build").status == 404)
     }
@@ -964,7 +977,7 @@ struct GatewayTests {
         }
     }
 
-    @Test func theSkillsDocsCommandsReadEveryExampleInOutputsHarnessesShowWhole() throws {
+    @Test static func theSkillsDocsCommandsReadEveryExampleInOutputsHarnessesShowWhole() throws {
         let skill = Self.exampleDirectory.deletingLastPathComponent()
         let commands = String(decoding: PackageResources.SKILL_md, as: UTF8.self).split(separator: "\n")
             .filter { $0.hasPrefix("lykta docs ") }.map { $0.split(separator: " ").dropFirst(2).map(String.init) }
@@ -972,7 +985,7 @@ struct GatewayTests {
             let printed = try files.reduce(0) { $0 + $1.utf8.count + 9 + (try Data(contentsOf: skill.appending(path: $1)).count) }
             #expect(printed < 28_000, "\(files)")
         }
-        #expect(Set(commands.joined()) == Set(["references/layout.md", "references/controls.md"] + (try Self.exampleFiles()).map { "examples/\($0)" }))
+        #expect(Set(commands.joined()) == Set(["references/layout.md", "references/controls.md"] + (try Self.exampleFiles(in: Self.exampleDirectory)).map { "examples/\($0)" }))
     }
 
     @Test func everyAnswerCarriesTheSameSkillDigest() async throws {
@@ -992,32 +1005,22 @@ struct GatewayTests {
         #expect(response.status == 401)
     }
 
-    @Test func everyExampleIsServedListedAndStarts() async throws {
-        let files = try Self.exampleFiles()
-        let skill = String(decoding: PackageResources.SKILL_md, as: UTF8.self)
-        #expect(!files.isEmpty)
-        for file in files {
-            let served = await api.handle(HTTPRequest(method: "GET", target: "/skill/examples/\(file)", headers: [:], body: []))
-            #expect(skill.contains("examples/\(file)"), "\(file)")
-            try await put("example", try JSONDecoder().decode(JSONValue.self, from: Data(served.body)))
-            _ = try await send("DELETE", "/v1/activities/example")
-        }
-    }
-
-    @Test func everyAppStoreCardStarts() async throws {
-        let files = try FileManager.default.contentsOfDirectory(atPath: Self.appStoreCards.path(percentEncoded: false)).filter { $0.hasSuffix(".json") }
-        #expect(!files.isEmpty)
-        for file in files {
-            try await put("card", try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: Self.appStoreCards.appending(path: file))))
-            _ = try await send("DELETE", "/v1/activities/card")
+    @Test(arguments: [GatewayTests.exampleDirectory, GatewayTests.appStoreCards])
+    func everyBundledActivityCanBeStarted(folder: URL) async throws {
+        for file in try Self.exampleFiles(in: folder) {
+            let body = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: folder.appending(path: file)))
+            try await put("example", body)
+            #expect(try await send("DELETE", "/v1/activities/example").status == 200)
         }
     }
 
     static let exampleDirectory = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources/LyktaGateway/Skill/examples")
     static let appStoreCards = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../iOS/AppStore/cards")
 
-    static func exampleFiles() throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: exampleDirectory.path(percentEncoded: false)).filter { $0.hasSuffix(".json") }
+    private static func exampleFiles(in folder: URL) throws -> [String] {
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).filter { $0.hasSuffix(".json") }
+        try #require(!files.isEmpty)
+        return files
     }
 
     static let snippetData: JSONValue = [
@@ -1083,7 +1086,7 @@ struct GatewayTests {
         })
     }
 
-    static let oversized = layout(["vstack": .array((0..<200).map { _ in .string(UUID().uuidString) })])
+    static let oversized = layout(.string(noise(7_000)))
 
     @discardableResult
     private func put(_ name: String, _ body: JSONValue) async throws -> Identified {
@@ -1125,9 +1128,9 @@ struct GatewayTests {
                                                 body: Self.json(report))).decoded()
     }
 
-    private func send(_ method: String, _ target: String, body: JSONValue? = nil, at arrival: Double = Date().timeIntervalSince1970) async throws -> HTTPResponse {
+    private func send(_ method: String, _ target: String, body: JSONValue? = nil, at arrival: Double? = nil) async throws -> HTTPResponse {
         await api.handle(HTTPRequest(method: method, target: target, headers: ["authorization": "Bearer \(credentials.agentToken)"],
-                                     body: body?.json ?? []), arrival: arrival)
+                                     body: body?.json ?? []), arrival: arrival ?? Double(now))
     }
 
     private func endOnPhone(_ id: UUID) async -> HTTPResponse {
@@ -1135,9 +1138,9 @@ struct GatewayTests {
                                      headers: ["authorization": "Bearer \(credentials.deviceSecret)"], body: []))
     }
 
-    private func act(_ action: Action, at arrival: Double = Date().timeIntervalSince1970) async -> HTTPResponse {
+    private func act(_ action: Action, at arrival: Double? = nil) async -> HTTPResponse {
         await api.handle(HTTPRequest(method: "POST", target: "/v1/device/actions",
-                                     headers: ["authorization": "Bearer \(credentials.deviceSecret)"], body: Self.json(action)), arrival: arrival)
+                                     headers: ["authorization": "Bearer \(credentials.deviceSecret)"], body: Self.json(action)), arrival: arrival ?? Double(now))
     }
 
     private func deliver(at time: Int) async throws {

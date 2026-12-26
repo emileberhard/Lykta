@@ -40,7 +40,6 @@ struct LayoutTests {
         for url in ["http://example.com", "javascript:alert(1)", "file:///etc/hosts"] {
             #expect(error(in: layoutJSON(#""a""#, extra: #", "link": "\#(url)""#)) == "link: expected an https URL or an app URL such as shortcuts://")
         }
-        #expect(error(in: layoutJSON(#""a""#, extra: #", "link": "shortcuts://run-shortcut?name=Lights""#)) == "no error")
     }
 
     @Test func pointsAGradientBackgroundToTheLockScreenModifier() {
@@ -101,7 +100,8 @@ struct LayoutTests {
     private func error(in json: String) -> String {
         do {
             _ = try Layout(json: Array(json.utf8))
-            return "no error"
+            Issue.record("Accepted invalid layout: \(json)")
+            return ""
         } catch {
             return error.description
         }
@@ -114,12 +114,9 @@ struct TemplateTests {
         "steps": .array([.object(["name": .string("Build")])]),
     ])
 
-    @Test func wholePlaceholdersKeepTheirType() throws {
-        #expect(try JSONValue.string("{{fraction}}").filled(with: data, for: .activity) == .number(0.6))
-    }
-
-    @Test func embeddedPlaceholdersBecomeText() throws {
-        #expect(try JSONValue.string("{{done}} of {{ total }}: {{steps.0.name}}").filled(with: data, for: .activity) == .string("3 of 5: Build"))
+    @Test func placeholdersKeepTheirTypeUnlessEmbeddedInText() throws {
+        let template = try json(#"{"progress":"{{fraction}}","text":"{{done}} of {{ total }}: {{steps.0.name}}"}"#)
+        #expect(try template.filled(with: data, for: .activity) == json(#"{"progress":0.6,"text":"3 of 5: Build"}"#))
     }
 
     @Test func valuesInsertedIntoSVGMarkupAreEscaped() throws {
@@ -147,16 +144,13 @@ struct TemplateTests {
     }
 
     @Test func stopsFillingOnceTheOutputOutgrowsALayout() throws {
-        let data = JSONValue.object(["text": .string(String(repeating: "x", count: 900_000)), "list": .array(Array(repeating: .number(1), count: 900))])
+        let text = JSONValue.string(String(repeating: "x", count: Layout.maximumBytes))
+        let data = JSONValue.object(["text": text, "list": .array([text])])
         let overflow = LayoutError("the filled layout is over \(Layout.maximumBytes) bytes")
-        #expect(throws: overflow) {
-            try JSONValue.string(String(repeating: "{{text}}", count: 10_000)).filled(with: data, for: .activity)
-        }
-        #expect(throws: overflow) {
-            try JSONValue.array(Array(repeating: .string("{{list}}"), count: 10_000)).filled(with: data, for: .activity)
-        }
-        let fits = JSONValue.object(["text": .string(String(repeating: "x", count: Layout.maximumBytes))])
-        #expect(try JSONValue.string("{{text}}").filled(with: fits, for: .activity) != .null)
+        #expect(try JSONValue.string("{{text}}").filled(with: data, for: .activity) == text)
+        #expect(throws: overflow) { try JSONValue.string("x{{text}}").filled(with: data, for: .activity) }
+        #expect(throws: overflow) { try JSONValue.string("{{text}}{{text}}").filled(with: data, for: .activity) }
+        #expect(throws: overflow) { try json(#"["{{list}}",0]"#).filled(with: data, for: .activity) }
     }
 
     @Test func togglesReadTheirStateFromTheirDataPath() throws {

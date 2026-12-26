@@ -11,13 +11,17 @@ struct NotificationTests {
     let now = Int(Date().timeIntervalSince1970)
 
     init() async throws {
+        try await self.init(reporting: Self.allowed)
+    }
+
+    private init(reporting settings: NotificationSettings?) async throws {
         store = try Store(path: ":memory:")
         api = API(store: store, maximumDevices: 2, maximumLiveActivities: 2, environments: [.development],
                   enrolment: Enrolment(appID: AppAttestTests.appID), version: Version(9, 9, 9), shutdown: Shutdown(), renders: RenderQueue(workerTokenHash: nil))
         let registration = Registration(environment: .development, appVersion: "0.6.0 (1)", proof: .invite(try await store.invite(now: now)))
         credentials = try await api.handle(HTTPRequest(method: "POST", target: "/v1/devices", headers: [:],
                                                        body: Array(try JSONEncoder().encode(registration)))).decoded()
-        try await report(Self.allowed)
+        if let settings { try await report(settings) }
     }
 
     static let allowed = NotificationSettings(authorization: .authorized, alertStyle: .banner, registration: .registered(PushToken(Data([0x01, 0x23, 0xab, 0xcd]))))
@@ -46,8 +50,10 @@ struct NotificationTests {
     }
 
     @Test func aWaitingPutAnswersWithApplesOutcome() async throws {
+        let seen = store.changes.generation
         async let sent = send("PUT", "/v1/notifications/done?wait=5", body: Self.printer)
-        try await deliverOnceClaimable(store, push, at: now)
+        try await store.changes.requireChange(since: seen)
+        try await deliver(at: now)
         let response = try await sent
         #expect(response.status == 201)
         #expect(try response.decoded() as Notified == Notified(state: "sent", error: nil, banners: "temporary"))
@@ -66,28 +72,25 @@ struct NotificationTests {
         (NotificationSettings(authorization: .authorized, alertStyle: .banner, registration: .pending), "notifications_not_set_up"),
         (NotificationSettings(authorization: .denied, alertStyle: .banner, registration: .registered(PushToken(Data([0x01])))), "notifications_not_allowed"),
     ] as [(NotificationSettings?, String)])
-    func refusesPhonesThatCannotShowNotifications(_ settings: NotificationSettings?, error: String) async throws {
-        let phone = try await Phone(now: now)
-        try await phone.report(settings)
-        let response = await phone.notify()
+    static func refusesPhonesThatCannotShowNotifications(_ settings: NotificationSettings?, error: String) async throws {
+        let phone = try await Self(reporting: settings)
+        let response = try await phone.send("PUT", "/v1/notifications/done", body: printer)
         #expect(response.status == 409)
         #expect((try response.decoded() as Refusal).error == error)
     }
 
-    @Test func saysWhyIOSRefusedTheTokenUntilThePhoneGetsOne() async throws {
+    @Test static func saysWhyIOSRefusedTheTokenUntilThePhoneGetsOne() async throws {
         let refusal = "no valid “aps-environment” entitlement string found for application"
-        let phone = try await Phone(now: now)
-        try await phone.report(NotificationSettings(authorization: .authorized, alertStyle: .alert, registration: .failed(refusal)))
-        let refused = await phone.notify()
+        let phone = try await Self(reporting: .init(authorization: .authorized, alertStyle: .alert, registration: .failed(refusal)))
+        let refused = try await phone.send("PUT", "/v1/notifications/done", body: printer)
         #expect(refused.status == 409)
         #expect(try refused.decoded() as Refusal == Refusal(error: "notifications_not_set_up", message: "iOS refused Lykta a notification token on "
             + "this phone (“\(refusal)”). Ask the user to update Lykta, or use a Live Activity."))
-        let events: Events = try await phone.api.handle(HTTPRequest(method: "GET", target: "/v1/events",
-                                                                    headers: ["authorization": "Bearer \(phone.credentials.agentToken)"], body: [])).decoded()
+        let events: Events = try await phone.send("GET", "/v1/events").decoded()
         let synced = try #require(events.events.last { $0.name == "device.sync" }?.detail["notifications"])
         #expect(try synced.value(at: "registrationError") == .string(refusal))
         try await phone.report(NotificationSettings(authorization: .authorized, alertStyle: .alert, registration: .registered(PushToken(Data([0x01])))))
-        #expect(await phone.notify().status == 201)
+        #expect(try await phone.send("PUT", "/v1/notifications/done", body: printer).status == 201)
     }
 
     @Test func aPhoneBackOnAnAppWithoutNotificationsGetsNoneUntilItUpdates() async throws {
@@ -203,6 +206,7 @@ struct NotificationTests {
         _ = try await send("PUT", "/v1/notifications/second", body: Self.printer)
         try await deliver(at: now)
         let tokens = try fetchTokens()
+        try #require(tokens.count == 2)
         #expect(await report(tokens[0].id, token: tokens[1].token, ["style": "plain", "sound": "none"]).status == 401)
         #expect(try await status("first").state == "sent")
     }
@@ -223,26 +227,16 @@ struct NotificationTests {
         #expect(!events.events.contains { String(describing: $0.detail).contains("Benchy") })
     }
 
-    @Test func aReportBeforeApplesAnswerKeepsTheNotificationReceived() async throws {
-        _ = try await send("PUT", "/v1/notifications/done", body: Self.printer)
-        let jobs = try await store.claim(now: now, limit: 4)
-        let delivery = Delivery(store: store, push: push, shutdown: Shutdown())
-        let attempt = try await delivery.send(try #require(jobs.first), now: now)
-        let (id, token) = try fetchToken()
-        #expect(await report(id, token: token, ["style": "communication", "avatar": "initials", "sound": "default"]).status == 204)
-        try await store.finish(jobs[0], attempt, now: now)
-        #expect(try await status("done").state == "received")
-    }
-
-    @Test func anEarlyReportKeepsTheDeliverySlotUntilAppleAnswers() async throws {
+    @Test func anEarlyReportStaysReceivedAndHoldsTheSlotUntilAppleAnswers() async throws {
         _ = try await send("PUT", "/v1/notifications/first", body: Self.printer)
-        _ = try await send("PUT", "/v1/notifications/second", body: Self.printer)
-        let first = try await store.claim(now: now, limit: 1)
-        let attempt = try await Delivery(store: store, push: push, shutdown: Shutdown()).send(try #require(first.first), now: now)
+        let job = try #require(await store.claim(now: now, limit: 1).first)
+        let attempt = try await Delivery(store: store, push: push, shutdown: Shutdown()).send(job, now: now)
         let (id, token) = try fetchToken()
         #expect(await report(id, token: token, ["style": "communication", "avatar": "initials", "sound": "default"]).status == 204)
+        _ = try await send("PUT", "/v1/notifications/second", body: Self.printer)
         #expect(try await store.claim(now: now, limit: 1).isEmpty)
-        try await store.finish(first[0], attempt, now: now)
+        try await store.finish(job, attempt, now: now)
+        #expect(try await status("first").state == "received")
         #expect(try await store.claim(now: now, limit: 1).count == 1)
     }
 
@@ -338,7 +332,8 @@ struct NotificationTests {
         let device = try #require(try await store.device(agentToken: credentials.agentToken))
         #expect(try await store.putNotification(device, name: Name(rawValue: "done")!, request: NotificationRequest.decode(Self.printer), now: now))
         let later = now + Store.notificationLifetime
-        await #expect(throws: APIError.self) { try await store.notification(device, name: Name(rawValue: "done")!, now: later) }
+        let error = try await #require(throws: APIError.self) { try await store.notification(device, name: Name(rawValue: "done")!, now: later) }
+        #expect(error.code == .notFound)
         let request = try NotificationRequest.decode(["sender": ["id": "printer", "name": "Printer"], "body": "Another day"])
         #expect(try await store.putNotification(device, name: Name(rawValue: "done")!, request: request, now: later))
     }
@@ -462,12 +457,14 @@ struct NotificationTests {
         try await store.housekeep(now: used + 120)
         #expect(try await store.putNotification(device, name: Name(rawValue: "second")!, request: request, now: used + 120))
         try await store.housekeep(now: used + 120 + Store.mediaRetention)
-        await #expect(throws: APIError.self) {
+        let error = try await #require(throws: APIError.self) {
             try await store.putNotification(device, name: Name(rawValue: "third")!, request: request, now: used + 120 + Store.mediaRetention)
         }
+        #expect(error.code == .invalidRequest)
+        #expect(error.message.contains(avatar.rawValue))
     }
 
-    @Test func everyNotificationExampleIsServedListedAndSends() async throws {
+    @Test func everyNotificationExampleIsListedAndSends() async throws {
         let folder = GatewayTests.exampleDirectory.appending(path: "notifications")
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted()
         let reference = String(decoding: PackageResources.notifications_md, as: UTF8.self)
@@ -535,32 +532,6 @@ struct NotificationTests {
         let id: String
         let type: String
         let durationSeconds: Double?
-    }
-
-    private struct Phone {
-        let api: API
-        let credentials: Credentials
-
-        init(now: Int) async throws {
-            let store = try Store(path: ":memory:")
-            api = API(store: store, maximumDevices: 1, maximumLiveActivities: 1, environments: [.development],
-                      enrolment: Enrolment(appID: AppAttestTests.appID), version: nil, shutdown: Shutdown(), renders: RenderQueue(workerTokenHash: nil))
-            let registration = Registration(environment: .development, appVersion: "0.5.4 (1)", proof: .invite(try await store.invite(now: now)))
-            credentials = try await api.handle(HTTPRequest(method: "POST", target: "/v1/devices", headers: [:],
-                                                           body: Array(try JSONEncoder().encode(registration)))).decoded()
-        }
-
-        func report(_ settings: NotificationSettings?) async throws {
-            var report: [String: JSONValue] = ["appVersion": "0.5.4 (1)", "bundleInstance": .string(UUID().uuidString), "activities": .array([])]
-            report["notifications"] = try settings.map { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode($0)) }
-            #expect(await api.handle(HTTPRequest(method: "PUT", target: "/v1/device", headers: ["authorization": "Bearer \(credentials.deviceSecret)"],
-                                                 body: JSONValue.object(report).json)).status == 200)
-        }
-
-        func notify() async -> HTTPResponse {
-            await api.handle(HTTPRequest(method: "PUT", target: "/v1/notifications/done",
-                                         headers: ["authorization": "Bearer \(credentials.agentToken)"], body: NotificationTests.printer.json))
-        }
     }
 
     private struct Notified: Decodable, Equatable {

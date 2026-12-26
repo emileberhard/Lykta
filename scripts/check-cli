@@ -16,7 +16,7 @@ printf %s "$png" | base64 -d >"$work/drawn.png" 2>/dev/null || printf %s "$png" 
 LYKTA_HOST=127.0.0.1 LYKTA_PORT=${url##*:} LYKTA_RENDER_TOKEN_SHA256=${digest%% *} "$gateway" simulate 2>"$work/gateway.log" &
 pid=$!
 renderer=
-trap 'kill "$pid" $renderer 2>/dev/null; [ -z "$renderer" ] || wait "$renderer" 2>/dev/null || :; rm -rf "$work"' EXIT
+trap 'kill "$pid" $renderer 2>/dev/null || :; wait "$pid" $renderer 2>/dev/null || :; rm -rf "$work"' EXIT
 until curl -fsS "$url/v1/version" >/dev/null 2>&1; do
 	kill -0 "$pid" 2>/dev/null || { cat "$work/gateway.log"; exit 1; }
 	sleep 0.2
@@ -36,13 +36,16 @@ cli() {
 expect() {
 	want=$1 status=$2
 	shift 2
-	set +e
-	"$@" >"$work/out" 2>"$work/err"
-	got=$?
-	set -e
-	if [ "$got" -ne "$status" ] || ! grep -qF -- "$want" "$work/out" "$work/err"; then
-		printf '%s: lykta %s exited %s and should exit %s with %s\n' "$shell" "$*" "$got" "$status" "$want" >&2
-		cat "$work/out" "$work/err" >&2
+	got=0
+	cli "$@" >"$work/out" 2>"$work/err" || got=$?
+	if grep -qF "$token" "$work/out" "$work/err"; then
+		echo "$shell: $1 printed the token" >&2
+		exit 1
+	fi
+	output=$work/out
+	[ "$status" -eq 0 ] || output=$work/err
+	if [ "$got" -ne "$status" ] || ! grep -qF -- "$want" "$output"; then
+		printf '%s: lykta %s exited %s and should exit %s with %s\n' "$shell" "$1" "$got" "$status" "$want" >&2
 		exit 1
 	fi
 }
@@ -50,83 +53,82 @@ expect() {
 for shell in sh pwsh; do
 	export HOME="$work/$shell" XDG_CONFIG_HOME='' LYKTA_URL='' LYKTA_TOKEN=''
 	mkdir -p "$HOME"
-	expect 'not set up' 2 cli get activities
-	expect 'unknown command' 2 cli publish
-	expect 'refused with HTTP 401' 1 cli setup "$url" lykta_agent_wrong
-	expect "Lykta is set up for $url" 0 cli setup "$url/" "$token"
-	cp "$work/out" "$work/setup"
-	expect '# Lykta' 0 cat "$work/setup"
-	expect 'Sent the phone a Live Activity named hello' 0 cat "$work/setup"
-	expect '"delivery":"accepted"' 0 cli get activities/hello
-	expect "$HOME/.config/lykta/token" 0 find "$HOME/.config/lykta/token" -perm 600
+	expect 'not set up' 2 get activities
+	expect 'unknown command' 2 publish
+	expect 'refused with HTTP 401' 1 setup "$url" lykta_agent_wrong
+	expect "Lykta is set up for $url" 0 setup "$url/" "$token"
+	grep -qF '# Lykta' "$work/out"
+	grep -qF '"delivery":"accepted"' "$work/out"
+	grep -qF 'install DIR' "$work/out"
+	expect '"delivery":"accepted"' 0 get activities/hello
+	[ -n "$(find "$HOME/.config/lykta/token" -perm 600)" ]
 	if [ "$shell" = sh ]; then installed=$HOME/.local/bin/lykta; else installed=$HOME/.local/share/lykta/lykta.ps1; fi
-	expect 'install DIR' 0 cat "$work/setup"
-	expect 'Usage: lykta COMMAND' 0 cat "$installed"
-	expect "Installed the Lykta skill in $HOME/skills/lykta" 0 cli install "$HOME/skills"
-	expect '# Lykta' 0 cat "$HOME/skills/lykta/SKILL.md"
+	grep -qF 'Usage: lykta COMMAND' "$installed"
+	expect "$HOME/skills/lykta" 0 install "$HOME/skills"
+	grep -qF '# Lykta' "$HOME/skills/lykta/SKILL.md"
 	mkdir -p "$HOME/theirs/lykta" "$HOME/linked"
 	cp "$skill/SKILL.md" "$HOME/theirs/lykta/SKILL.md"
 	: >"$HOME/theirs/lykta/.SKILL.md.backup"
-	expect 'lykta did not install it' 2 cli install "$HOME/theirs"
-	expect "$HOME/theirs/lykta/.SKILL.md.backup" 0 find "$HOME/theirs/lykta" -name .SKILL.md.backup
+	expect 'lykta did not install it' 2 install "$HOME/theirs"
+	[ -f "$HOME/theirs/lykta/.SKILL.md.backup" ]
 	ln -s "$HOME/skills/lykta" "$HOME/linked/lykta"
-	expect 'lykta did not install it' 2 cli install "$HOME/linked"
+	expect 'lykta did not install it' 2 install "$HOME/linked"
 	stale=$(printf '%064d' 0)
 	printf 'old\n<!-- lykta-skill %s -->\n' "$stale" >"$HOME/skills/lykta/SKILL.md"
 	printf 'old\n# lykta-skill %s\n' "$stale" >"$installed"
-	(export LYKTA_URL="http://localhost:${url##*:}"; expect '"activities":' 0 cli get activities)
-	expect "$stale" 0 cat "$HOME/skills/lykta/SKILL.md"
-	expect "$stale" 0 cat "$installed"
-	expect "updated $installed" 0 cli get activities
-	cp "$work/out" "$work/stdout"
-	cp "$work/err" "$work/stderr"
-	expect '"activities":' 0 cat "$work/stdout"
-	expect "updated $HOME/skills/lykta/SKILL.md" 0 cat "$work/stderr"
-	expect 0 1 grep -c updated "$work/stdout"
-	expect '# Lykta' 0 cat "$HOME/skills/lykta/SKILL.md"
-	expect 'Usage: lykta COMMAND' 0 cat "$installed"
-	expect 'Installed the Lykta skill' 0 cli install "$HOME/skills"
-	expect 1 0 grep -c . "$HOME/.config/lykta/skills"
+	(export LYKTA_URL="http://localhost:${url##*:}"; expect '"activities":' 0 get activities)
+	grep -qF "$stale" "$HOME/skills/lykta/SKILL.md"
+	grep -qF "$stale" "$installed"
+	expect '"activities":' 0 get activities
+	grep -qF "updated $installed" "$work/err"
+	grep -qF "updated $HOME/skills/lykta/SKILL.md" "$work/err"
+	if grep -qF updated "$work/out"; then exit 1; fi
+	grep -qF '# Lykta' "$HOME/skills/lykta/SKILL.md"
+	grep -qF 'Usage: lykta COMMAND' "$installed"
+	expect "$HOME/skills/lykta" 0 install "$HOME/skills"
+	[ "$(cat "$HOME/.config/lykta/skills")" = "$HOME/skills/lykta" ]
 	rm -rf "$HOME/skills/lykta"
-	expect '"activities":' 0 cli get activities
+	expect '"activities":' 0 get activities
 	[ ! -e "$HOME/skills/lykta" ] || { printf '%s: lykta recreated a skill folder the user removed\n' "$shell" >&2; exit 1; }
 	mkdir -p "$HOME/fresh/lykta"
-	expect "Installed the Lykta skill in $HOME/fresh/lykta" 0 cli install "$HOME/fresh"
+	expect "$HOME/fresh/lykta" 0 install "$HOME/fresh"
 	chmod 000 "$HOME/.config/lykta/skills"
-	expect '"activities":' 0 cli get activities
+	expect '"activities":' 0 get activities
 	chmod 600 "$HOME/.config/lykta/skills"
-	expect '==> examples/printer.json <==' 0 cli docs references/layout.md examples/printer.json
+	expect '==> examples/printer.json <==' 0 docs references/layout.md examples/printer.json
 	cli docs references/layout.md >"$work/out"
 	{ cat "$skill/references/layout.md"; printf '\n'; } >"$work/expected"
 	cmp "$work/expected" "$work/out"
-	expect 'refused with HTTP 404' 1 cli docs examples/missing.json
-	expect '"delivery":"accepted"' 0 cli put activities/printer "$skill/examples/printer.json"
-	printf '{"now": {"eta": 60}}' | expect '"revision":2' 0 cli put /v1/activities/printer
-	expect '"eta":' 0 cli get activities/printer
-	printf '{"title": "Broken", "layout": {}}' | expect 'refused with HTTP 400' 1 cli put activities/broken
+	expect 'refused with HTTP 404' 1 docs examples/missing.json
+	expect '"delivery":"accepted"' 0 put activities/printer "$skill/examples/printer.json"
+	printf '{"now": {"eta": 60}}' | expect '"revision":2' 0 put /v1/activities/printer
+	expect '"eta":' 0 get activities/printer
+	printf '{"title": "Broken", "layout": {}}' | expect 'refused with HTTP 400' 1 put activities/broken
 	cp "$skill/examples/printer.json" "$HOME/printer.json"
-	expect "{\"image\":\"$HOME/printer.render.png\",\"warnings\":[\"drawn\"]}" 0 cli render activities/printer "$HOME/printer.json"
+	expect "{\"image\":\"$HOME/printer.render.png\",\"warnings\":[\"drawn\"]}" 0 render activities/printer "$HOME/printer.json"
 	cmp "$work/drawn.png" "$HOME/printer.render.png"
-	(cd "$HOME" && printf '{"sender": {"id": "door", "name": "Door"}, "body": "Ring"}' | expect '{"image":"lykta.render.png",' 0 cli render notifications/ring)
+	(cd "$HOME" && printf '{"sender": {"id": "door", "name": "Door"}, "body": "Ring"}' | expect '{"image":"lykta.render.png",' 0 render notifications/ring)
 	cmp "$work/drawn.png" "$HOME/lykta.render.png"
-	printf '{"title": "Broken", "layout": {}}' | expect 'refused with HTTP 400' 1 cli render activities/broken
+	printf '{"title": "Broken", "layout": {}}' | expect 'refused with HTTP 400' 1 render activities/broken
 	cp "$skill/examples/printer.json" "$HOME/tab	name.json"
-	expect 'without control characters' 2 cli render activities/printer "$HOME/tab	name.json"
-	expect 'm_' 0 cli media "$skill/examples/notifications/doorbell.wav"
+	expect 'without control characters' 2 render activities/printer "$HOME/tab	name.json"
+	expect 'm_' 0 media "$skill/examples/notifications/doorbell.wav"
 	sound=$(cat "$work/out")
 	printf '{"sender": {"id": "door", "name": "Door"}, "body": "Ring", "sound": "%s"}' "$sound" |
-		expect '"state":"sent"' 0 cli put "notifications/ring-$shell"
+		expect '"state":"sent"' 0 put "notifications/ring-$shell"
 	printf '{"title":"CLI widget","layout":{"systemSmall":{"text":"Hello"}}}' |
-		expect '"title":"CLI widget"' 0 cli put "widgets/widget-$shell"
-	expect '"title":"CLI widget"' 0 cli get "widgets/widget-$shell"
-	expect '"widgets":' 0 cli get widgets
-	expect '' 0 cli delete "widgets/widget-$shell"
+		expect '"title":"CLI widget"' 0 put "widgets/widget-$shell"
+	expect '"title":"CLI widget"' 0 get "widgets/widget-$shell"
+	expect '"widgets":' 0 get widgets
+	expect '' 0 delete "widgets/widget-$shell"
 	printf '\n' >"$work/expected"
 	cmp "$work/expected" "$work/out"
-	expect 'refused with HTTP 404' 1 cli get "widgets/widget-$shell"
-	expect '"state":"ending"' 0 cli delete 'activities/printer?dismissAfter=0'
-	(export LYKTA_URL=http://127.0.0.1:1 LYKTA_TOKEN=unused; expect 'could not connect' 3 cli get activities)
+	expect 'refused with HTTP 404' 1 get "widgets/widget-$shell"
+	expect '"state":"ending"' 0 delete 'activities/printer?dismissAfter=0'
+	(export LYKTA_URL=http://127.0.0.1:1 LYKTA_TOKEN=unused; expect 'could not connect' 3 get activities)
 	printf '%s: lykta works against the simulated gateway\n' "$shell"
 done
-cmp -s "$work/lykta.source" "$skill/scripts/lykta" && cmp -s "$work/lykta.ps1.source" "$skill/scripts/lykta.ps1" ||
-	{ echo 'lykta rewrote a copy it did not install' >&2; exit 1; }
+if ! cmp -s "$work/lykta.source" "$skill/scripts/lykta" || ! cmp -s "$work/lykta.ps1.source" "$skill/scripts/lykta.ps1"; then
+	echo 'lykta rewrote a copy it did not install' >&2
+	exit 1
+fi

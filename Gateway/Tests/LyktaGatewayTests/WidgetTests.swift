@@ -122,12 +122,18 @@ struct WidgetTests {
         let full: WidgetSnapshot = try await fetch(created.id).decoded()
         #expect(full.title == "Steps")
         #expect(full.content == .layout(["systemSmall": ["text": "10"]]))
-        #expect(full.staleAt != nil)
+        #expect(full.id == created.id)
+        #expect(full.revision == 1)
+        #expect(full.staleAt == Date(timeIntervalSince1970: Double(now + 60)))
         #expect(await fetch(created.id, have: 1).status == 204)
         _ = await send("PUT", "/v1/widgets/steps", ["data": ["steps": "20"]])
         let old = await fetch(created.id, have: 1, layout: "0.11.0")
         #expect(old.status == 200)
-        #expect((try old.decoded() as WidgetSnapshot).content == .requires(Version(0, 12, 0)))
+        let required: WidgetSnapshot = try old.decoded()
+        #expect(required.id == created.id)
+        #expect(required.revision == 2)
+        #expect(required.staleAt == full.staleAt)
+        #expect(required.content == .requires(Version(0, 12, 0)))
         let unreadable = try await status()
         #expect(unreadable.fetched?.revision == 1)
         #expect(unreadable.delivery == "failed")
@@ -264,8 +270,7 @@ struct WidgetTests {
         let created: Status = try response.decoded()
         #expect(created.layout == ["systemSmall": ["text": "{{ends}}"]])
         let data = try #require(created.data)
-        guard case let .number(ends) = try data.value(at: "ends") else { Issue.record("now must write a number"); return }
-        #expect(ends >= Double(now + 60))
+        #expect(try data.value(at: "ends") == .number(Double(now + 60)))
     }
 
     @Test(arguments: [APNsError.notSent("connection refused"), .rejected(status: 429, reason: "TooManyRequests"), .rejected(status: 503, reason: "ServiceUnavailable")])
@@ -333,7 +338,7 @@ struct WidgetTests {
         }
         let seen = store.changes.generation
         async let pending = send("PUT", "/v1/widgets/steps?wait=5", ["data": ["steps": "20"]])
-        try await store.changes.wait(since: seen, timeout: .seconds(5))
+        try await store.changes.requireChange(since: seen)
         try #require(try await status().revision == 2)
         try await replace(on: store)
         let response = await pending
@@ -343,8 +348,10 @@ struct WidgetTests {
     @Test func aWaitingPutFinishesWhenTheExtensionFetchesTheRevision() async throws {
         let created: Status = try await send("PUT", "/v1/widgets/steps", Self.request).decoded()
         try await report([created.id])
+        let seen = store.changes.generation
         async let response = send("PUT", "/v1/widgets/steps?wait=5", ["data": ["steps": "20"]])
-        while try await status().revision < 2 { await Task.yield() }
+        try await store.changes.requireChange(since: seen)
+        try #require(try await status().revision == 2)
         try await deliver(now)
         _ = await fetch(created.id)
         let result: Status = try await response.decoded()
@@ -398,7 +405,7 @@ struct WidgetTests {
         #expect(await send("POST", "/v1/device/actions", try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(activityAction)), token: credentials.deviceSecret).status == 204)
         let log: JSONValue = try await send("GET", "/v1/actions?after=0").decoded()
         guard case let .array(entries) = try log.value(at: "actions") else { Issue.record("No actions"); return }
-        #expect(entries.count == 4)
+        try #require(entries.count == 4)
         #expect(try entries[0].value(at: "widget") == "water")
         #expect(try entries[2].value(at: "isOn") == .bool(true))
         #expect(try entries[3].value(at: "activity") == "deploy")
@@ -449,7 +456,7 @@ struct WidgetTests {
     }
 
     private func send(_ method: String, _ target: String, _ body: JSONValue? = nil, token: String? = nil) async -> HTTPResponse {
-        await api.handle(HTTPRequest(method: method, target: target, headers: ["authorization": "Bearer \(token ?? credentials.agentToken)"], body: body?.json ?? []))
+        await api.handle(HTTPRequest(method: method, target: target, headers: ["authorization": "Bearer \(token ?? credentials.agentToken)"], body: body?.json ?? []), arrival: Double(now))
     }
 
     private func fetch(_ id: UUID, have: Int? = nil, layout: String = Layout.version.description) async -> HTTPResponse {

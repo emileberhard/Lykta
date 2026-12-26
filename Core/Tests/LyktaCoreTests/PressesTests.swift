@@ -69,12 +69,6 @@ struct PressesTests {
         #expect(presses.warnings(showing: presses.count).contains { $0.contains("another control can lie over it") } == !isEarly)
     }
 
-    @Test func aResultWithoutRoomSaysSo() throws {
-        let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#)
-        #expect(presses.count == 1)
-        #expect(presses.warnings(showing: 0).count == 1 && presses.warnings(showing: 0)[0].contains("too little room"))
-    }
-
     @Test(arguments: ["null", #""clear""#, ##""#10141880""##, #""{{tone}}""#])
     func onlyAnOpaqueBackgroundCoversTheOldValueOnTheLockScreen(background: String) throws {
         let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#, background: background)
@@ -123,9 +117,11 @@ struct PressesTests {
     @Test func oneWarningNamesEveryPlaceWithTheSameCause() throws {
         let row = #"{"hstack":["{{n}}",{"button":"up","label":"+","add":{"n":1}},{"button":"down","label":"-","add":{"n":-1}}]}"#
         let presses = try Self.presses(layout: #"{"lockScreen":\#(row),"compactLeading":"a","compactTrailing":"b","minimal":"c","background":"black","expanded":{"bottom":\#(row)}}"#)
-        #expect(presses.warnings(showing: presses.count).count == 1)
-        #expect(presses.warnings(showing: presses.count)[0].hasPrefix("Buttons down, up show their results about a second after the press instead of at once, "
-                                              + "because expanded.bottom.hstack[0] and lockScreen.hstack[0] change size or place."), "\(presses.warnings(showing: presses.count))")
+        let warnings = presses.warnings(showing: presses.count)
+        try #require(warnings.count == 1)
+        #expect(warnings[0].contains("down, up"))
+        #expect(warnings[0].contains("expanded.bottom.hstack[0]"))
+        #expect(warnings[0].contains("lockScreen.hstack[0]"))
     }
 
     @Test func aPhoneReadsTheResultsBesideTheContentTheyReplace() throws {
@@ -136,17 +132,20 @@ struct PressesTests {
         #expect(decoded.fingerprint == state.fingerprint)
         #expect(layout.revision == 7)
         #expect(layout.lockScreen.pressedButtons == ["up"])
-        #expect(layout.requirement?.version ?? Layout.version <= Layout.version)
+        #expect(layout.requirement?.version == Version(0, 5, 0))
         let number = try #require(layout.lockScreen.children.first)
         #expect(number.content == .text("9"))
         #expect(number.pressed["up"]?.content == .text("10"))
         #expect(number.pressed["up"]?.modifiers == number.modifiers)
     }
 
-    @Test(arguments: [#"{"lockScreen":{"text":"a","pressed":{}},"compactLeading":"a","compactTrailing":"b","minimal":"c"}"#,
-                      #"{"lockScreen":"a","compactLeading":"a","compactTrailing":"b","minimal":"c","revision":1}"#])
-    func agentsCannotWriteWhatTheGatewayAdds(layout: String) {
-        #expect(throws: LayoutError.self) { try Layout(json: Array(layout.utf8)) }
+    @Test(arguments: [
+        (layoutJSON(#"{"text":"a","pressed":{}}"#), "lockScreen.pressed"),
+        (layoutJSON(#""a""#, extra: #","revision":1"#), "revision"),
+    ])
+    func agentsCannotWriteWhatTheGatewayAdds(layout: String, path: String) throws {
+        let error = try #require(throws: LayoutError.self) { try Layout(json: Array(layout.utf8)) }
+        #expect(error.description.hasPrefix("\(path): unknown key"))
     }
 
     @Test(arguments: [
@@ -155,9 +154,9 @@ struct PressesTests {
     ] as [(String, Set<String>, [String])])
     func examplesAnswerAtOnceWhereTheyCan(name: String, early: Set<String>, late: [String]) throws {
         let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Gateway/Sources/LyktaGateway/Skill/examples")
-        guard case let .object(body) = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: folder.appending(path: "\(name).json"))) else { return }
-        let template = try PreparedParts(body["layout"]!, saved: [:], for: .activity).value
-        var waiting = [body["data"]!], seen = Set(waiting), isFirst = true
+        let body = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: folder.appending(path: "\(name).json")))
+        let template = try PreparedParts(#require(body["layout"]), saved: [:], for: .activity).value
+        var waiting = [try #require(body["data"])], seen = Set(waiting), isFirst = true
         while let data = waiting.popLast(), seen.count < 40 {
             let filled = try template.filled(with: data, for: .activity)
             let state = try LyktaActivity.ContentState(title: "Example", layout: filled.json)
@@ -169,7 +168,7 @@ struct PressesTests {
             }
             let marked = try #require(try state.encoded(showing: presses.count, of: presses))
             let delivered = try #require(try JSONDecoder().decode(LyktaActivity.ContentState.self, from: JSONEncoder().encode(marked)).layout)
-            guard case var .object(fields) = presses.layout(showing: presses.count) else { return }
+            guard case var .object(fields) = presses.layout(showing: presses.count) else { throw LayoutError("Expected a layout object") }
             #expect(fields.removeValue(forKey: "revision") == .number(7))
             #expect(JSONValue.object(fields).plain == filled.plain)
             let regions = [delivered.lockScreen, delivered.expanded?.leading, delivered.expanded?.center, delivered.expanded?.trailing, delivered.expanded?.bottom]

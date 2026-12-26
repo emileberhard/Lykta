@@ -35,8 +35,8 @@ struct RenderTests {
                                             answer: ["image": "AQID", "warnings": .array(["lock is 182 points tall; the Lock Screen shows 160"])])
         #expect(try job.value(at: "input.layout.lockScreen") == "Saved")
         #expect(try job.value(at: "input.data.step") == "Build")
-        guard case let .number(started) = try job.value(at: "input.data.started") else { throw LayoutError("started is missing") }
-        #expect(Int(started) >= now)
+        #expect(try job.value(at: "input.data.started") == .number(Double(now)))
+        #expect(await send("GET", "/v1/activities/deploy").status == 404)
         #expect(try job.value(at: "presentations") == .array(["lock", "expanded", "compact", "minimal"]))
         #expect(reply.status == 200)
         let id = try job.value(at: "id")
@@ -71,6 +71,9 @@ struct RenderTests {
         #expect(try job.value(at: "input.layout.compactLeading") == "{{step}}")
         #expect(try job.value(at: "input.data") == ["step": "Ship"])
         #expect(try job.value(at: "input.title") == "Deploy")
+        let stored: Detail = try await send("GET", "/v1/activities/deploy").decoded()
+        #expect(stored.revision == 1)
+        #expect(try stored.data.value(at: "step") == "Build")
     }
 
     @Test func sendsAPartAsALockScreenAndANotificationWithItsMedia() async throws {
@@ -96,9 +99,10 @@ struct RenderTests {
     }
 
     @Test func onlyTheWorkerTokenClaimsAndAnswersJobs() async throws {
-        let claimed = await api.handle(HTTPRequest(method: "GET", target: "/v1/render/jobs", headers: ["authorization": "Bearer \(credentials.agentToken)"], body: []))
-        #expect(claimed.status == 401)
-        #expect(await work("PUT", "/v1/render/jobs/\(UUID().uuidString)", ["image": "AQID"]).status == 404)
+        let target = "/v1/render/jobs/\(UUID())"
+        #expect(await send("GET", "/v1/render/jobs").status == 401)
+        #expect(await send("PUT", target, ["image": "AQID"]).status == 401)
+        #expect(await work("PUT", target, ["image": "AQID"]).status == 404)
     }
 
     private func render(_ path: String, _ body: JSONValue, answer: JSONValue = ["image": "AQID"]) async throws -> (job: JSONValue, reply: HTTPResponse) {
@@ -111,11 +115,11 @@ struct RenderTests {
     }
 
     private func send(_ method: String, _ path: String, _ body: JSONValue? = nil) async -> HTTPResponse {
-        await api.handle(HTTPRequest(method: method, target: path, headers: ["authorization": "Bearer \(credentials.agentToken)"], body: body?.json ?? []))
+        await api.handle(HTTPRequest(method: method, target: path, headers: ["authorization": "Bearer \(credentials.agentToken)"], body: body?.json ?? []), arrival: Double(now))
     }
 
     private func work(_ method: String, _ path: String, _ body: JSONValue? = nil) async -> HTTPResponse {
-        await api.handle(HTTPRequest(method: method, target: path, headers: ["authorization": "Bearer \(Self.worker)"], body: body?.json ?? []))
+        await api.handle(HTTPRequest(method: method, target: path, headers: ["authorization": "Bearer \(Self.worker)"], body: body?.json ?? []), arrival: Double(now))
     }
 
     static func register(_ api: API, store: Store, now: Int) async throws -> Credentials {

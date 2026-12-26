@@ -28,8 +28,9 @@ struct EventPageTests {
         #expect(try await store.events(device: devices[0].id, after: 0, limit: 1).map(\.name) == ["device.registered"])
     }
 
-    @Test(arguments: ["1e300", "-1e300"]) func anEventOutsideTheCalendarIsRefused(at: String) {
+    @Test(arguments: ["1e300", "-1e300"]) func anEventOutsideTheCalendarIsRefused(at: String) throws {
         let event = #"{"id":"\#(UUID())","at":\#(at),"name":"app.scene","detail":{}}"#
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EventBatch.self, from: Data(#"{"events":[\#(event)]}"#.utf8)) }
+        let error = try #require(throws: DecodingError.self) { try JSONDecoder().decode(EventBatch.self, from: Data(#"{"events":[\#(event)]}"#.utf8)) }
+        #expect(LayoutError(error).description == "events[0].at: must be a date in the calendar")
     }
 }

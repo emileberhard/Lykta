@@ -98,11 +98,12 @@ struct AppAttestTests {
         }
     }
 
-    @Test func refusesMalformedObjects() async {
+    @Test func refusesMalformedObjects() async throws {
         for object in [Data(), Data([0xBF]), Data([0xA1, 0x63, 0x66, 0x6D, 0x74]), Self.object.prefix(100)] {
-            await #expect(throws: AttestationError.self) {
+            let error = try await #require(throws: AttestationError.self) {
                 try await AppAttest.verify(object, keyID: Self.keyID, clientDataHash: Self.challenge, appID: Self.appID, at: Self.issued)
             }
+            #expect(error.reason.contains("CBOR"))
         }
     }
 }

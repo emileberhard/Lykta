@@ -24,7 +24,7 @@ struct SavedPartsTests {
         #expect(replaced.status == 200)
         #expect(try replaced.decoded() as JSONValue == ["name": "z", "node": "Updated"])
         let listed = await send("GET", "/v1/parts")
-        #expect(String(decoding: listed.body, as: UTF8.self) == #"{"parts":{"a":{"text":"First"},"z":"Updated"}}"#)
+        #expect(try listed.decoded() as JSONValue == ["parts": ["a": ["text": "First"], "z": "Updated"]])
         #expect(await send("DELETE", "/v1/parts/z?wait=10").status == 204)
         #expect(try await send("DELETE", "/v1/parts/z").decoded() as Failure == Failure(error: "not_found"))
     }
@@ -36,18 +36,11 @@ struct SavedPartsTests {
         #expect(response.status == (surface == "activities" ? 200 : 201))
         if surface == "activities" {
             try await deliver()
-            #expect(try await drawnText() == "Saved")
+            #expect(try drawnNode().content == .text("Saved"))
         } else {
             let detail: JSONValue = try response.decoded()
             #expect(try detail.value(at: "layout.systemSmall") == "Saved")
         }
-    }
-
-    @Test func fillsASavedPlaceholderFromActivityData() async throws {
-        #expect(await send("PUT", "/v1/parts/word", ["text": "{{word}}!"]).status == 201)
-        #expect(await send("PUT", "/v1/activities/example", request("activities", node: ["use": "word"])).status == 200)
-        try await deliver()
-        #expect(try await drawnText() == "Data!")
     }
 
     @Test(arguments: [
@@ -63,13 +56,15 @@ struct SavedPartsTests {
         #expect(refused == Refusal(error: "invalid_layout", message: message))
     }
 
-    @Test func aSavedModifierTemplateFillsFromData() async throws {
-        #expect(await send("PUT", "/v1/parts/styled", ["text": "Hello", "modifiers": "{{style}}"]).status == 201)
+    @Test func aSavedNodeFillsItsTextAndModifiersFromActivityData() async throws {
+        #expect(await send("PUT", "/v1/parts/styled", ["text": "{{word}}!", "modifiers": "{{style}}"]).status == 201)
         var body = request("activities", node: ["use": "styled"])
         body = try body.setting("data.style", to: .array([["bold": .bool(true)]]))
         #expect(await send("PUT", "/v1/activities/example", body).status == 200)
         try await deliver()
-        #expect(try await drawnText() == "Hello")
+        let node = try drawnNode()
+        #expect(node.content == .text("Data!"))
+        #expect(node.modifiers == [.bold(true)])
     }
 
     @Test func aBodyPartCanUseASavedPart() async throws {
@@ -78,17 +73,17 @@ struct SavedPartsTests {
         body = try body.setting("layout.parts.label", to: ["use": "word"])
         #expect(await send("PUT", "/v1/activities/example", body).status == 200)
         try await deliver()
-        #expect(try await drawnText() == "Saved")
+        #expect(try drawnNode().content == .text("Saved"))
     }
 
-    @Test func bodyPartsShadowSavedPartsAndOnlyBodyPartsMustBeUsed() async throws {
+    @Test func bodyPartsShadowSavedParts() async throws {
         _ = await send("PUT", "/v1/parts/word", "Saved")
         _ = await send("PUT", "/v1/parts/unused", "Unused")
         var body = request("activities", node: ["use": "word"])
         body = try body.setting("layout.parts.word", to: "Body")
         #expect(await send("PUT", "/v1/activities/example", body).status == 200)
         try await deliver()
-        #expect(try await drawnText() == "Body")
+        #expect(try drawnNode().content == .text("Body"))
     }
 
     @Test(arguments: [
@@ -113,11 +108,11 @@ struct SavedPartsTests {
         _ = await send("PUT", "/v1/parts/word", ["text": "Old {{word}}"])
         #expect(await send("PUT", "/v1/activities/example", request("activities", node: ["use": "word"])).status == 200)
         try await deliver()
-        if change == "replace" { _ = await send("PUT", "/v1/parts/word", "Replacement") }
-        else { _ = await send("DELETE", "/v1/parts/word") }
+        if change == "replace" { #expect(await send("PUT", "/v1/parts/word", "Replacement").status == 200) }
+        else { #expect(await send("DELETE", "/v1/parts/word").status == 204) }
         #expect(await send("PUT", "/v1/activities/example", ["data": ["word": "Changed"]]).status == 200)
         try await deliver(at: now + 1)
-        #expect(try await drawnText() == "Old Changed")
+        #expect(try drawnNode().content == .text("Old Changed"))
     }
 
     @Test func savedToSavedReferencesAreSnapshotsAtSaveTime() async throws {
@@ -131,7 +126,7 @@ struct SavedPartsTests {
         #expect(refused == Refusal(error: "invalid_layout", message: #"part: unknown part "inner"; saved parts: outer"#))
         #expect(await send("PUT", "/v1/activities/example", request("activities", node: ["use": "outer"])).status == 200)
         try await deliver()
-        #expect(try await drawnText() == "Original Data")
+        #expect(try drawnNode().content == .text("Original Data"))
     }
 
     @Test func the64PartLimitAllowsReplacementAndReclaimsDeletedNames() async throws {
@@ -213,13 +208,8 @@ struct SavedPartsTests {
         try await deliverClaimed(store, push, at: time ?? now)
     }
 
-    private func drawnText() async throws -> String {
+    private func drawnNode() throws -> Node {
         let packed = try #require(push.layouts.last)
-        let state: LyktaActivity.ContentState = try JSONDecoder().decode(LyktaActivity.ContentState.self, from: Data(JSONValue.object(["title": "Saved", "layout": .string(packed)]).json))
-        guard case let .text(text) = try #require(state.layout).lockScreen.content else {
-            Issue.record("Expected a text node")
-            return ""
-        }
-        return text
+        return try #require(GatewayTests.contentState(packed).layout).lockScreen
     }
 }

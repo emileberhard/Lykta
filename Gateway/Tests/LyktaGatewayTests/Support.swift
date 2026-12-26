@@ -86,7 +86,7 @@ final class FakePush: PushService {
         var sent: [String] = []
         var failures: [String: APNsError] = [:]
         var alerts: [(payload: JSONValue, expiration: Int)] = []
-        var startAlerts: [String] = []
+        var activityAlerts: [String] = []
         var layouts: [String] = []
         var tokenEnvironments: Set<PushEnvironment> = [.development]
     }
@@ -97,7 +97,7 @@ final class FakePush: PushService {
 
     var alerts: [(payload: JSONValue, expiration: Int)] { state.withLock { $0.alerts } }
 
-    var startAlerts: [String] { state.withLock { $0.startAlerts } }
+    var activityAlerts: [String] { state.withLock { $0.activityAlerts } }
 
     var layouts: [String] { state.withLock { $0.layouts } }
 
@@ -119,7 +119,6 @@ final class FakePush: PushService {
         }
         try check(payload)
         let alert = try? JSONDecoder().decode(Sent.self, from: payload).aps.alert
-        state.withLock { $0.startAlerts.append(alert?.body ?? "") }
         try record(alert.map { !$0.title.isEmpty && !$0.body.isEmpty } == true ? "start" : "start without an alert title and body", to: environment)
         return "unique-\(id)"
     }
@@ -172,7 +171,11 @@ final class FakePush: PushService {
 
     private func check(_ payload: Data) throws(APNsError) {
         if payload.count > 4096 { throw .rejected(status: 413, reason: "PayloadTooLarge") }
-        if case let .string(layout)? = try? JSONDecoder().decode(JSONValue.self, from: payload).value(at: "aps.content-state.layout") {
+        let body = try? JSONDecoder().decode(JSONValue.self, from: payload)
+        if case let .string(alert)? = try? body?.value(at: "aps.alert.body") {
+            state.withLock { $0.activityAlerts.append(alert) }
+        }
+        if case let .string(layout)? = try? body?.value(at: "aps.content-state.layout") {
             state.withLock { $0.layouts.append(layout) }
         }
     }
@@ -193,14 +196,9 @@ func deliverClaimed(_ store: Store, _ push: some PushService, at time: Int, limi
         try await store.finish(job, try await delivery.send(job, now: time), now: time)
     }
 }
-func deliverOnceClaimable(_ store: Store, _ push: FakePush, at time: Int) async throws {
-    let delivery = Delivery(store: store, push: push, shutdown: Shutdown())
-    while true {
-        let jobs = try await store.claim(now: time, limit: 4)
-        for job in jobs {
-            try await store.finish(job, try await delivery.send(job, now: time), now: time)
-        }
-        if !jobs.isEmpty { return }
-        try await Task.sleep(for: .milliseconds(10))
+extension Signal {
+    func requireChange(since seen: UInt64) async throws {
+        try await wait(since: seen, timeout: .seconds(5))
+        try #require(generation != seen)
     }
 }

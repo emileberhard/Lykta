@@ -51,8 +51,10 @@ struct ActionMigrationTests {
               VALUES ('widget', 'phone', 'water', 'Water', '{}', '{}', '{}', '0.14.0', 1, 0, 0);
             INSERT INTO actions (id, device_id, widget_id, button, at) VALUES ('widget-tap', 'phone', 'widget', 'drink', 22);
             """)
-        #expect(throws: SQLiteError.self) { try db.execute("INSERT INTO actions (id, device_id, button, at) VALUES ('none', 'phone', 'go', 22)") }
-        #expect(throws: SQLiteError.self) { try db.execute("INSERT INTO actions (id, device_id, activity_id, widget_id, button, at) VALUES ('both', 'phone', 'activity', 'widget', 'go', 22)") }
+        let neither = try #require(throws: SQLiteError.self) { try db.execute("INSERT INTO actions (id, device_id, button, at) VALUES ('none', 'phone', 'go', 22)") }
+        #expect(neither.message.contains("CHECK constraint failed"))
+        let both = try #require(throws: SQLiteError.self) { try db.execute("INSERT INTO actions (id, device_id, activity_id, widget_id, button, at) VALUES ('both', 'phone', 'activity', 'widget', 'go', 22)") }
+        #expect(both.message.contains("CHECK constraint failed"))
         try db.execute("DELETE FROM widgets WHERE id = 'widget'")
         #expect(try db.query("SELECT id FROM actions").map { try $0.string("id") } == ["toggle"])
         try Schema.migrate(db)

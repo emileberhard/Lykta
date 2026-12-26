@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -21,13 +22,13 @@ class BackupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / 'source.sqlite'
             destination = Path(temporary) / 'copy.sqlite'
-            with sqlite3.connect(source) as database:
+            with closing(sqlite3.connect(source)) as database, database:
                 database.execute('CREATE TABLE things (id INTEGER PRIMARY KEY)')
                 database.executemany('INSERT INTO things VALUES (?)', [(1,), (2,)])
             with patch.object(backup, 'DATABASE', source):
                 manifest = backup.snapshot(destination)
             self.assertEqual(manifest['row_counts'], {'things': 2})
-            with sqlite3.connect(destination) as copied:
+            with closing(sqlite3.connect(destination)) as copied:
                 self.assertEqual(copied.execute('PRAGMA integrity_check').fetchone(), ('ok',))
                 self.assertEqual(copied.execute('SELECT id FROM things ORDER BY id').fetchall(), [(1,), (2,)])
 
