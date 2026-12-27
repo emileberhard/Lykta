@@ -286,10 +286,16 @@ struct API: Sendable {
         case ("GET", "v1/render/jobs"):
             try worker(request)
             let wait = try Self.wait(request)
+            let poll = await renders.beginPoll()
             var job: RenderJob?
             try await waiting(wait, on: renders.signal) {
-                job = await renders.claim()
-                return job != nil
+                switch await renders.claim(for: poll) {
+                case .waiting: return false
+                case .superseded: return true
+                case let .job(claimed):
+                    job = claimed
+                    return true
+                }
             }
             return job.map { Self.json(200, $0) } ?? .noContent
         case ("PUT", "v1/render/jobs/{id}"):

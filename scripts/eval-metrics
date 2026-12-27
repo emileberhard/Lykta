@@ -32,7 +32,9 @@ def cache_writes(metrics):
 
 
 def sent_by_agent(event):
-    return event["name"] == "notification.put" or event["name"] == "activity.put" and event["detail"].get("name") != "hello"
+    return event["name"] in ("notification.put", "widget.put") or (
+        event["name"] == "activity.put" and event["detail"].get("name") != "hello"
+    )
 
 
 def accepted(path, started):
@@ -43,7 +45,7 @@ def accepted(path, started):
         return None
     at = next((event["at"] for event in events if sent_by_agent(event)), None)
     if at is None and len(events) == 1000:
-        print(f"{path.name}: the first 1000 gateway events hold no accepted activity or notification, so accepted is unknown.", file=sys.stderr)
+        print(f"{path.name}: the first 1000 gateway events hold no accepted activity, widget or notification, so accepted is unknown.", file=sys.stderr)
         return None
     return "none" if at is None else (moment(at) - started).total_seconds()
 

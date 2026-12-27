@@ -216,7 +216,7 @@ from `a-z`, `0-9`, `-`, `_` and `.`.
 | `alert` | `{"title", "body", "sound": true}` lights up the screen and expands the Dynamic Island. Only `body` is required; up to 200 characters. Use it for moments that need attention. |
 | `staleAfter` | Seconds until the phone marks the activity as out of date. Each PUT renews it. |
 | `endAfter` | Seconds, up to 28800, until the gateway ends the activity and removes it from the Lock Screen, at the latest 7 hours 59 minutes after the activity started. A PUT that includes it moves the deadline; one without it keeps the deadline. Set it whenever you know when the activity is over, because you may not be running then. |
-| `relevance` | 0 to 100. The most relevant activity takes the Dynamic Island. |
+| `relevance` | 0 to 100. Give an imminent deadline a higher score than a background task. This ranks Lykta activities on the Lock Screen and in the Dynamic Island. iOS controls grouping and placement alongside other apps. |
 | `ifRevision` | Apply the PUT only if the activity is still at this `revision`; otherwise fail with `conflict`. |
 | `cursor` | Newest action sequence your data accounts for, 0 or greater. The gateway keeps its values for paths changed by later taps. |
 
@@ -258,6 +258,11 @@ EOF
 
 ## Buttons and toggles
 
+When a tap should open a source, use the item's HTTPS permalink from the
+source app. For an app-specific URL, copy the app's link or use its
+documented format. Put the URL in `layout.link` on
+widgets and activities, or top-level `link` on notifications.
+
 Layouts can hold [links, buttons and toggles](references/controls.md). A
 toggle changes a boolean in the activity's or widget's data on the gateway and
 redraws the activity or reloads the widget, so a checklist works while no agent
@@ -283,14 +288,13 @@ open until an action arrives, so loop on it with the returned cursor to answer
 presses within a second. Toggle changes appear as
 `{"toggle": "items.0.done", "isOn": true}`. Actions are kept for a day.
 
-A button should answer at the touch. The phone shows what `set` and `add`
-change at once when the changed values keep their size and place, before the
-gateway or any agent has seen the press; `now` and everything that moves take
-about a second, and a button that changes nothing shows nothing until your
-PUT arrives. So give every button a visible change with `set` or `add`, even
-when an agent does the real work, such as marking the pressed option or
-showing "Starting…", and correct it with a PUT if the work fails. Give the
-values it changes a fixed `frame`, keep the same controls on screen, and set
+Widget buttons wait for a reload. In a Live Activity the phone can show a
+button's `set` and `add` results at the touch when the changed values keep
+their size and place. Changes using `now` or `since` wait for the gateway.
+Give buttons visible feedback even when an agent does the work. Mark the
+pressed option or show "Starting…", then correct it with a PUT if the work
+fails. For instant feedback in an activity, give changing values a fixed
+`frame`, keep the same controls on screen and set
 an opaque `background`; [fast presses](references/controls.md#fast-presses) has
 the rules. `lykta render` and a PUT with a layout list in `warnings` every
 button whose result waits and what to change. Fix those before you finish,
@@ -326,7 +330,9 @@ Screen for up to four more, beside any new activity with its name. Status with
 no end, such as a dashboard, belongs in a [widget](references/widgets.md). To
 keep it in an activity anyway, send `endAfter`, `title` and `layout` with every
 update: the gateway then removes the activity before the limit, and your next
-PUT starts a fresh one.
+PUT starts a fresh one. Every start includes an alert, even when you omit
+`alert`. For quiet overnight status, use a widget with separate milestone
+notifications.
 
 The user can also end an activity in the Lykta app. It then ends as with
 `dismissAfter=0`, and the phone records `app.endActivity` in the events.
@@ -360,6 +366,9 @@ retrying. It returns this phone's newest events, oldest first, from both sides:
 - The phone: `activity.observed`, `activity.content` with `source`, `tap`
   when a tap's answer drew it and `push` otherwise, `activity.state`,
   `app.error`, `app.authorization`, `metrickit.diagnostic`.
+- For links, `app.openLink` reports whether iOS opened the URL (`opened`)
+  and the notification ID when applicable. It omits the URL. A successful
+  open does not confirm which screen the destination app showed.
 - A tap: `activity.action` from the phone and from the gateway and the
   phone's `activity.tapUpdate` share an `action` id. Together they time it:
   the app's age when the tap ran (`processAgeMs`), the request (`requestMs`,

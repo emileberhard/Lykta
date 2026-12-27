@@ -23,6 +23,17 @@ struct RenderTests {
         #expect(await send("PUT", "/v1/parts/word", "Saved").status == 201)
     }
 
+    @Test func onlyTheNewestPollCanTakeAPendingPreview() async throws {
+        let queue = api.renders
+        let old = await queue.beginPoll()
+        let current = await queue.beginPoll()
+        let name = try #require(Name(rawValue: "steps"))
+        let id = try await queue.submit(device: UUID(), name: name, input: .widget(layout: [:], data: [:]), presentations: ["small"])
+        guard case .superseded = await queue.claim(for: old) else { throw LayoutError("An old poll survived the restart") }
+        guard case let .job(job) = await queue.claim(for: current) else { throw LayoutError("The new poll missed the preview") }
+        #expect(job.id == id)
+    }
+
     @Test func refusesToRenderWhileNoRendererPolls() async throws {
         let response = await send("POST", "/v1/render/activities/deploy", Self.activity)
         #expect(response.status == 503)

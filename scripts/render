@@ -49,7 +49,8 @@ ENGINE = ROOT / ".local" / "engine"
 JOBS = ENGINE / "jobs"
 APPS = ENGINE / "apps"
 BUILD = ROOT / ".local" / "render-build"
-ENGINE_INPUTS = ["Core/Package.swift", "Core/Sources", "iOS/Config", "iOS/Lykta.xcodeproj", "iOS/Previews", "iOS/Render", "iOS/Rendering"]
+ENGINE_INPUTS = ["Core/Package.swift", "Core/Sources", "iOS/Avatars/Initials.swift", "iOS/Config",
+                 "iOS/Lykta.xcodeproj", "iOS/Previews", "iOS/Render", "iOS/Rendering"]
 ENGINE_IDLE = 600
 ENGINE_DEADLINE = 300
 ENGINE_START = 30
@@ -89,9 +90,10 @@ class Xcode:
         try:
             for line in self.process.stdout:
                 message = json.loads(line)
-                if "id" in message and message["id"] in self.pending:
-                    self.pending[message["id"]].append(message)
-                    self.pending[message["id"]][0].set()
+                with self.lock:
+                    if waiter := self.pending.get(message.get("id")):
+                        waiter.append(message)
+                        waiter[0].set()
         finally:
             with self.lock:
                 self.closed = True
@@ -99,7 +101,7 @@ class Xcode:
             for waiter in waiters:
                 waiter[0].set()
 
-    def request(self, method, params):
+    def request(self, method, params, timeout=DEADLINE):
         with self.lock:
             if self.closed:
                 raise RenderError("xcrun mcpbridge exited; is Xcode 27 running with its MCP server enabled?")
@@ -107,18 +109,19 @@ class Xcode:
             identifier = self.identifier
             self.pending[identifier] = [threading.Event()]
         self.send({"jsonrpc": "2.0", "id": identifier, "method": method, "params": params})
-        answered = self.pending[identifier][0].wait(DEADLINE)
-        waiter = self.pending.pop(identifier)
+        answered = self.pending[identifier][0].wait(timeout)
+        with self.lock:
+            waiter = self.pending.pop(identifier)
         if not answered:
-            raise RenderError(f"Xcode did not answer {method} within {DEADLINE} seconds")
+            raise RenderError(f"Xcode did not answer {method} within {timeout} seconds")
         if len(waiter) == 1:
             raise RenderError("xcrun mcpbridge exited; is Xcode 27 running with its MCP server enabled?")
         if "error" in waiter[1]:
             raise RenderError(waiter[1]["error"].get("message", str(waiter[1]["error"])))
         return waiter[1]["result"]
 
-    def call(self, tool, arguments):
-        result = self.request("tools/call", {"name": tool, "arguments": arguments})
+    def call(self, tool, arguments, timeout=DEADLINE):
+        result = self.request("tools/call", {"name": tool, "arguments": arguments}, timeout)
         content = result.get("structuredContent")
         if content is None:
             text = result["content"][0]["text"]
@@ -213,14 +216,18 @@ def render(xcode, identifier, index, presentation, dark, target):
         "previewDefinitionIndexInFile": preview,
         "previewVariantOverrides": variants | {"Color Scheme": "Dark Appearance" if dark else "Light Appearance"},
         "previewCanvasControlOverrides": {"timelineIndex": index},
-        "timeout": 300,
     }
     if lock_screen:
         arguments |= {"displayMode": "interactive", "snapshotDelay": 2}
     launches = 0
+    deadline = time.monotonic() + DEADLINE
     for _ in range(90):
+        remaining = int(deadline - time.monotonic())
+        if remaining <= 0:
+            raise RenderError(f"Xcode did not finish the preview within {DEADLINE} seconds")
+        arguments["timeout"] = min(300, remaining)
         try:
-            result = xcode.call("RenderPreview", arguments)
+            result = xcode.call("RenderPreview", arguments, timeout=remaining)
         except RenderError as error:
             if "PreviewBlockedReason" in str(error):
                 time.sleep(2)
@@ -260,6 +267,7 @@ def xcode_renders(bodies, presentations, dark, output):
         index = sum(1 for _, other in staged if other == kind)
         staged.append((index, kind))
         (STAGE / f"{kind}-{index:03d}-{name}.json").write_text(json.dumps(body))
+    print("Xcode can show the previous build after a source edit. Check the change before trusting the preview.", file=sys.stderr)
     xcode = Xcode()
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)
     try:

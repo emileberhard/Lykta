@@ -76,7 +76,7 @@ A timer that pauses and resumes keeps `pausedAt` null while it runs:
 
 ## Fast presses
 
-An update takes about a second to show. The phone therefore draws the result
+In a Live Activity, an update takes about a second. The phone draws the result
 of a button's `set` and `add` at the touch, from Lykta 0.23.0, and takes the
 old value back after two seconds if the gateway refuses the press or cannot
 be reached. It needs a layout that holds still:

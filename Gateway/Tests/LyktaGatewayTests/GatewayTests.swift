@@ -109,6 +109,16 @@ struct GatewayTests {
         #expect(!refusal.message.contains("layout.lockScreen ~"), "\(refusal.message)")
     }
 
+    @Test func resetBetweenAuthenticationAndSyncReturnsUnauthorized() async throws {
+        let device = try #require(try await store.device(secret: credentials.deviceSecret))
+        try await store.deleteDevice(device)
+        let report = DeviceReport(pushToStartToken: nil, appVersion: "1.0", layoutVersion: Layout.version,
+                                  bundleInstance: bundleInstance, activities: [],
+                                  notifications: NotificationSettings(authorization: .notDetermined, alertStyle: .banner, registration: .pending))
+        let error = try await #require(throws: APIError.self) { try await store.sync(device, report: report, now: now) }
+        #expect(error.code == .unauthorized)
+    }
+
     @Test func registersOnlyAttestedAppsAndInvitedDevices() async throws {
         let invite = try await store.invite(now: now)
         let refusals: [(Registration.Proof, String)] = [
