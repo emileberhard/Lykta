@@ -29,8 +29,8 @@ struct RenderTests {
         let current = await queue.beginPoll()
         let name = try #require(Name(rawValue: "steps"))
         let id = try await queue.submit(device: UUID(), name: name, input: .widget(layout: [:], data: [:]), presentations: ["small"])
-        guard case .superseded = await queue.claim(for: old) else { throw LayoutError("An old poll survived the restart") }
-        guard case let .job(job) = await queue.claim(for: current) else { throw LayoutError("The new poll missed the preview") }
+        #expect(await queue.claim(for: old) == nil)
+        let job = try #require(await queue.claim(for: current))
         #expect(job.id == id)
     }
 

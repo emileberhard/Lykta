@@ -144,25 +144,20 @@ actor RenderQueue {
         finished[id] = nil
     }
 
-    enum Claim {
-        case superseded, waiting, job(RenderJob)
-    }
-
     func beginPoll() -> UUID {
         let id = UUID()
         lastPoll = (id, .now)
         removeExpiredImages()
-        signal.notify()
         return id
     }
 
-    func claim(for poll: UUID) -> Claim {
-        guard lastPoll?.id == poll else { return .superseded }
+    func claim(for poll: UUID) -> RenderJob? {
+        guard lastPoll?.id == poll else { return nil }
         lastPoll?.at = .now
-        guard !pending.isEmpty else { return .waiting }
+        guard !pending.isEmpty else { return nil }
         let job = pending.removeFirst()
         claimed[job.id] = job
-        return .job(job)
+        return job
     }
 
     func complete(_ id: UUID, with result: RenderResult) throws(APIError) {
