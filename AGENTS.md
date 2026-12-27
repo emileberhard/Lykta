@@ -78,7 +78,9 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   under its file lock, is the only owner of cached widget answers. It belongs
   to one widget credential and records an answer only while that credential is
   current, and only 410 `widget_deleted`, a 401, a new credential, Reset and
-  its 64-entry limit remove cached content. Widget reports apply in the order
+  its 64-entry limit remove cached content. Publish immutable snapshot files
+  before replacing the index under the same lock. Read only the requested
+  snapshot and reclaim unreferenced files on the next write. Widget reports apply in the order
   of a `sequence` the app and extension share under that lock, and only
   fetched content the phone can draw counts as `fetched`.
 - Template equality resolves to an ordinary boolean `if` during filling,
@@ -323,6 +325,7 @@ maintainer, because the App Store privacy label must match.
 | Command | Use |
 | --- | --- |
 | `just test` | Core and gateway tests, then `scripts/check-cli` with sh and PowerShell; CI runs them on Linux |
+| `scripts/check-widget-cache` | Check the cache with temporary storage and synthetic answers on a Mac |
 | `just ios` | Compile the app and its extensions, and `LyktaRender` for Mac Catalyst, without signing |
 | `just gateway` | Run the gateway locally with `LYKTA_*` settings |
 | `just image` | Build the gateway container |

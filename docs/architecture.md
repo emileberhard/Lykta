@@ -842,6 +842,16 @@ the credential that fetched it is still current. Gallery previews
 draw cached content and never fetch, because a preview is not a place. The
 cache keeps the 64 widgets used most recently.
 
+The lock covers the index in `cache.json` and immutable files in `Snapshots`.
+Opening a widget decodes its own snapshot. A 204 or failure updates only
+the index, which also supplies the picker titles. A new snapshot is complete
+before the atomic index replacement points to it. Each write removes files
+outside the index before staging and after committing, so interruption leaves
+a complete old or new index and the next write recovers the space. The first
+write splits an older inline cache under the same lock. An older app can still
+read the index and deletion fences but has to fetch offline content again.
+Its next write uses the inline format again.
+
 **Places are reported, then proved by fetches.** The extension's push handler
 sends the push token and the places WidgetKit reports; the app sends the same
 report from `WidgetCenter.currentPushInfo` and `currentConfigurations()` each

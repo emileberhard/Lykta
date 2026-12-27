@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+staging=$(mktemp -d)
+trap 'rm -r "$staging"' EXIT
+swift build --package-path Core
+bin=$(swift build --package-path Core --show-bin-path)
+xcrun swiftc -swift-version 6 -I "$bin" -L "$bin" -lLyktaCore \
+  iOS/Gateway/WidgetCache.swift scripts/tests/WidgetCacheCheck.swift -o "$staging/check"
+"$staging/check"
