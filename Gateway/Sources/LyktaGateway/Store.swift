@@ -165,10 +165,11 @@ actor Store {
             for observed in report.activities {
                 let gone = [.ended, .dismissed].contains(observed.state)
                 let phase = try db.query("""
-                    UPDATE activities SET device_state = ?, phase = CASE WHEN ? THEN 'ended' ELSE phase END,
+                    UPDATE activities SET last_sent_at = CASE WHEN device_state IS NULL THEN MAX(last_sent_at, ?) ELSE last_sent_at END,
+                      device_state = ?, phase = CASE WHEN ? THEN 'ended' ELSE phase END,
                       ended_at = CASE WHEN ? THEN COALESCE(ended_at, ?) ELSE ended_at END WHERE id = ? AND device_id = ?
                       RETURNING phase
-                    """, observed.state, gone, gone, now, observed.id, device.id).first?.text("phase", as: Activity.Phase.init(rawValue:))
+                    """, now, observed.state, gone, gone, now, observed.id, device.id).first?.text("phase", as: Activity.Phase.init(rawValue:))
                 if phase == .ended, !gone { tombstones.append(observed.id) }
             }
             let token = Self.describe(report.pushToStartToken, previous: device.pushToken)
@@ -198,10 +199,13 @@ actor Store {
         return result
     }
 
+    private static func plannedEnd(of activity: Activity) -> Int {
+        activity.endsAt.map { min($0, activity.createdAt + latestActivityEnd) } ?? activity.createdAt + activityLifetime
+    }
+
     private static func times(of activity: Activity) -> ActivityTimes {
-        let plannedEnd = activity.endsAt.map { min($0, activity.createdAt + latestActivityEnd) } ?? activity.createdAt + activityLifetime
         return ActivityTimes(id: activity.id, startedAt: date(activity.createdAt), updatedAt: activity.updatedAt.map(date),
-                             endsAt: date(activity.endedAt ?? plannedEnd))
+                             endsAt: date(activity.endedAt ?? plannedEnd(of: activity)))
     }
 
     private static func date(_ seconds: Int) -> Date {
@@ -294,7 +298,11 @@ actor Store {
     }
 
     private func putting(_ device: Device, name: Name, request: ActivityRequest, maximumLiveActivities: Int, now: Int) throws -> (activity: Activity, payloadBytes: Int) {
-        let current = try liveActivity(device, name: name)
+        var current = try liveActivity(device, name: name)
+        if let existing = current, Self.plannedEnd(of: existing) <= now {
+            try endScheduled(existing, now: now)
+            current = nil
+        }
         if let expected = request.ifRevision, current?.revision != expected {
             throw APIError(.conflict, "The activity is no longer at revision \(expected). Read it again, then send your change.")
         }
@@ -817,11 +825,11 @@ actor Store {
     }
 
     func recover(now: Int) throws {
-        try db.execute("""
-            UPDATE activities SET phase = 'live', delivery = 'unknown', error = 'The gateway restarted while starting this activity.'
-              WHERE in_flight = 1 AND phase = 'starting' AND channel IS NOT NULL;
-            UPDATE activities SET in_flight = 0 WHERE in_flight = 1;
-            """)
+        try db.run("""
+            UPDATE activities SET phase = 'live', last_sent_at = MAX(last_sent_at, ?), delivery = 'unknown', error = 'The gateway restarted while starting this activity.'
+              WHERE in_flight = 1 AND phase = 'starting' AND channel IS NOT NULL
+            """, now)
+        try db.execute("UPDATE activities SET in_flight = 0 WHERE in_flight = 1")
         try db.run("UPDATE widget_phones SET in_flight = 0, pushed_at = ? WHERE in_flight = 1", now)
         try db.transaction {
             try record("notification.unknown", notifications: db.query("""
@@ -835,11 +843,9 @@ actor Store {
     func housekeep(now: Int) throws {
         try db.transaction {
             for row in try db.query("""
-                UPDATE activities SET phase = 'ended', ended_at = ?, error = COALESCE(error, 'Live Activities last at most 8 hours.')
-                  WHERE phase != 'ended' AND in_flight = 0 AND created_at <= ? RETURNING id, device_id
-                """, now, now - Self.activityLifetime) {
-                try record("activity.expired", device: row.text("device_id", as: UUID.init(uuidString:)),
-                           activity: row.text("id", as: UUID.init(uuidString:)), [:])
+                SELECT * FROM activities WHERE phase != 'ended' AND in_flight = 0 AND created_at <= ?
+                """, now - Self.activityLifetime) {
+                try endScheduled(Activity(row), now: now)
             }
             for row in try db.query("""
                 SELECT id, device_id FROM activities a WHERE phase = 'live' AND delivery = 'accepted' AND device_state IS NULL
@@ -917,7 +923,7 @@ actor Store {
             for row in try db.query("""
                 SELECT * FROM activities WHERE phase IN ('starting', 'live') AND ends_at IS NOT NULL AND min(ends_at, created_at + ?) <= ?
                 """, Self.latestActivityEnd, now) {
-                _ = try end(Activity(row), dismissAt: now, now: now, ["dismissAfter": .number(0), "scheduled": .bool(true)])
+                try endScheduled(Activity(row), now: now)
             }
             try expireNotifications(now: now)
             let inFlight = try count(db.query("""
@@ -951,11 +957,15 @@ actor Store {
                 SELECT a.*, d.environment, d.push_token, d.moved_push_token_hash, d.layout_version FROM activities a JOIN devices d ON d.id = a.device_id
                 WHERE (a.phase != 'ended' OR a.channel IS NOT NULL) AND a.in_flight = 0 AND a.retry_at <= ?1 AND (
                   (a.phase = 'starting' AND d.push_token IS NOT NULL)
-                  OR (a.phase = 'live' AND a.revision > a.sent_revision AND a.last_sent_at < ?1 AND a.answer_at < ?1 AND (a.alert IS NOT NULL OR a.held_until <= ?1))
+                  OR (a.phase = 'live' AND a.last_sent_at < ?1 AND a.answer_at < ?1 AND (a.alert IS NOT NULL OR a.held_until <= ?1)
+                    AND (a.revision > a.sent_revision OR (
+                      a.refresh_revision = a.revision AND a.immediate_at <= ?3 AND a.created_at > ?4
+                      AND (a.refresh_from > a.immediate_at OR a.device_state IS NOT NULL)
+                      AND (a.stale_after IS NULL OR a.refresh_from + a.stale_after > ?1))))
                   OR (a.phase = 'ending' AND a.last_sent_at < ?1 AND a.answer_at < ?1)
                   OR (a.phase = 'ended' AND a.ended_at <= ?1 - 300))
                 ORDER BY a.retry_at, a.last_sent_at LIMIT ?2
-                """, now, free - jobs.count)
+                """, now, free - jobs.count, now - Self.immediateUpdateInterval, now - Self.activityLifetime)
             jobs += try rows.map { row in
                 let activity = try Activity(row)
                 try db.run("UPDATE activities SET in_flight = 1, last_sent_at = ?, alert = NULL, urgent = 0 WHERE id = ?", now, activity.id)
@@ -964,17 +974,29 @@ actor Store {
                 let movedHash = try row.optionalString("moved_push_token_hash")
                 let moved = token.map { Self.hash($0.description) == movedHash } ?? false
                 let reason: ActivityJob.PriorityReason? = if activity.phase != .live { nil }
+                    else if activity.revision == activity.sentRevision { .refresh }
                     else if activity.alert != nil { .alert }
                     else if now - activity.immediateAt >= Self.immediateUpdateInterval { .interval }
                     else if activity.urgent && now - activity.immediateAt >= Self.tapAnswerInterval { .tap }
                     else { .paced }
-                return Job.activity(ActivityJob(activity: activity, priorityReason: reason,
+                return Job.activity(ActivityJob(activity: activity, claimedAt: now, priorityReason: reason,
                                                 environment: activity.phase == .starting ? (moved ? device.other : device) : activity.channelEnvironment ?? device,
                                                 pushToken: token, tokenMoved: moved,
                                                 layoutVersion: try row.optionalText("layout_version", as: Version.init)))
             }
             return jobs
         }
+    }
+
+    func discardObsoleteRefresh(_ activity: Activity, now: Int) throws -> Bool {
+        guard let original = activity.refreshFrom, now < Self.plannedEnd(of: activity),
+              activity.staleAfter.map({ now < original + $0 }) != false,
+              try !db.query("SELECT 1 FROM activities WHERE id = ? AND phase = 'live' AND revision = ?", activity.id, activity.revision).isEmpty else {
+            try db.run("UPDATE activities SET in_flight = 0, refresh_from = NULL, refresh_revision = NULL WHERE id = ?", activity.id)
+            changes.notify()
+            return true
+        }
+        return false
     }
 
     func setChannel(_ channel: String, environment: PushEnvironment, for activityID: UUID) throws -> Bool {
@@ -1068,20 +1090,21 @@ actor Store {
             case (.starting, .accepted):
                 try db.run("""
                     UPDATE activities SET phase = CASE phase WHEN 'starting' THEN 'live' ELSE phase END, delivery = 'accepted',
-                      sent_revision = ?, failures = 0, error = NULL WHERE id = ?
-                    """, revision, id)
+                      last_sent_at = MAX(last_sent_at, ?), sent_revision = ?, failures = 0, error = NULL WHERE id = ?
+                    """, now, revision, id)
             case let (.starting, .unknown(error)):
                 try db.run("""
                     UPDATE activities SET phase = CASE phase WHEN 'starting' THEN 'live' ELSE phase END, delivery = 'unknown',
-                      sent_revision = ?, error = ? WHERE id = ?
-                    """, revision, error, id)
+                      last_sent_at = MAX(last_sent_at, ?), sent_revision = ?, error = ? WHERE id = ?
+                    """, now, revision, error, id)
             case (.live, .accepted):
+                let refresh = !job.immediate || (job.activity.deviceState == nil && job.priorityReason != .refresh)
                 try db.run("""
                     UPDATE activities SET delivery = 'accepted', sent_revision = ?, failures = 0, error = NULL,
-                      immediate_at = CASE WHEN ? THEN ? ELSE immediate_at END WHERE id = ?
-                    """, revision, job.immediate, now, id)
+                      immediate_at = CASE WHEN ? THEN ? ELSE immediate_at END, refresh_from = ?, refresh_revision = ? WHERE id = ?
+                    """, revision, job.immediate, now, refresh ? job.claimedAt : nil, refresh ? revision : nil, id)
             case let (.live, .failed(error, _)):
-                try db.run("UPDATE activities SET delivery = 'failed', sent_revision = ?, failures = 0, error = ? WHERE id = ?", revision, error, id)
+                try db.run("UPDATE activities SET delivery = 'failed', sent_revision = ?, failures = 0, refresh_from = NULL, refresh_revision = NULL, error = ? WHERE id = ?", revision, error, id)
             case (.ending, .accepted):
                 try db.run("UPDATE activities SET phase = 'ended', ended_at = ?, delivery = 'accepted', error = NULL WHERE id = ?", now, id)
             case let (.starting, .failed(error, clearsPushToken)), let (.ending, .failed(error, clearsPushToken)):
@@ -1135,6 +1158,18 @@ actor Store {
         let exceeded = size.push > limit ? "The push payload would be \(size.push) bytes; APNs allows \(limit)."
             : "The activity's name and content would be \(size.activityKit) bytes; iOS allows \(limit) for a Live Activity."
         throw APIError(.payloadTooLarge, "\(exceeded) " + (try LayoutCost.describe(filled, for: device.layoutVersion)))
+    }
+
+    private func endScheduled(_ activity: Activity, now: Int) throws {
+        if now >= activity.createdAt + Self.activityLifetime {
+            try db.run("""
+                UPDATE activities SET phase = 'ended', ended_at = ?, error = COALESCE(error, 'Live Activities last at most 8 hours.')
+                  WHERE id = ?
+                """, now, activity.id)
+            try record("activity.expired", device: activity.deviceID, activity: activity.id, [:])
+        } else {
+            _ = try end(activity, dismissAt: now, now: now, ["dismissAfter": .number(0), "scheduled": .bool(true)])
+        }
     }
 
     private func end(_ activity: Activity, dismissAt: Int?, now: Int, _ detail: [String: JSONValue]) throws -> Activity {

@@ -142,6 +142,7 @@ struct Activity: Sendable {
     let urgent: Bool
     let heldUntil: Int
     let immediateAt: Int
+    let refreshFrom: Int?
     let failures: Int
     let delivery: DeliveryState
     let error: String?
@@ -174,6 +175,7 @@ struct Activity: Sendable {
         urgent = try row.integer("urgent") != 0
         heldUntil = Int(try row.integer("held_until"))
         immediateAt = Int(try row.integer("immediate_at"))
+        refreshFrom = try row.optionalInteger("refresh_revision").map(Int.init) == revision ? row.optionalInteger("refresh_from").map(Int.init) : nil
         failures = Int(try row.integer("failures"))
         delivery = try row.text("delivery", as: DeliveryState.init(rawValue:))
         error = try row.optionalString("error")

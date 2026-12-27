@@ -238,6 +238,111 @@ struct GatewayTests {
         #expect(next.actions.map(\.button) == ["retry"])
     }
 
+    @Test func slowStartHoldsTheNextRevisionThroughAcceptance() async throws {
+        try await put("build", Self.start)
+        let job = try #require(try await store.claim(now: now, limit: 1).first)
+        let attempt = try await Delivery(store: store, push: push, shutdown: Shutdown()).send(job, now: now)
+        try await put("build", ["data": ["step": "Test"]])
+        try await store.finish(job, attempt, now: now + 2)
+        try await deliver(at: now + 2)
+        #expect(push.sent == ["createChannel", "start"])
+        try await deliver(at: now + 3)
+        #expect(push.sent.last == "update 10")
+    }
+
+    @Test func burstEndsWithOneImmediateCopyOfItsNewestRevision() async throws {
+        try await put("build", Self.start)
+        try await deliver(at: now)
+        for (index, step) in ["Test", "Sign", "Ship"].enumerated() {
+            try await put("build", ["data": ["step": .string(step)]])
+            try await deliver(at: now + index + 1)
+        }
+        try await deliver(at: now + Store.immediateUpdateInterval)
+        #expect(push.sent.suffix(3) == ["update 10", "update 5", "update 5"])
+        try await deliver(at: now + Store.immediateUpdateInterval + 1)
+        try await deliver(at: now + 90)
+        #expect(push.sent.suffix(4) == ["update 10", "update 5", "update 5", "update 10"])
+        #expect(push.layouts.suffix(2).first == push.layouts.last)
+    }
+
+    @Test func aLateFirstObservationFencesAndRepairsAnEarlyUpdateWithoutRepeatingItsAlert() async throws {
+        let started = try await put("build", Self.start)
+        try await deliver(at: now)
+        try await put("build", ["alert": ["body": "Ready"], "staleAfter": .number(100), "relevance": .number(95)])
+        try await deliver(at: now + 1)
+        try await deliver(at: now + 31)
+        #expect(push.sent == ["createChannel", "start", "update 10"])
+        let device = try #require(try await store.device(secret: credentials.deviceSecret))
+        let report = DeviceReport(pushToStartToken: nil, appVersion: "1.0", layoutVersion: Layout.version, bundleInstance: bundleInstance,
+                                  activities: [.init(id: started.id, state: .active)],
+                                  notifications: NotificationSettings(authorization: .notDetermined, alertStyle: .banner, registration: .pending))
+        _ = try await store.sync(device, report: report, now: now + 32)
+        #expect(try await store.claim(now: now + 32, limit: 1).isEmpty)
+        let refresh = try #require(try await store.claim(now: now + 33, limit: 1).first)
+        guard case let .activity(job) = refresh else { Issue.record("Expected an activity update"); return }
+        let payload = try job.activity.payload(.update, now: now + 33, layoutVersion: job.layoutVersion)
+        let aps = try JSONDecoder().decode(Payload.self, from: payload.json).aps
+        #expect(aps.staleDate == now + 101)
+        #expect(aps.timestamp == now + 33)
+        #expect(aps.relevanceScore == 95)
+        #expect(aps.alert == nil)
+        let attempt = try await Delivery(store: store, push: push, shutdown: Shutdown()).send(refresh, now: now + 33)
+        try await store.finish(refresh, attempt, now: now + 33)
+        try await deliver(at: now + 65)
+        #expect(push.sent == ["createChannel", "start", "update 10", "update 10"])
+    }
+
+    @Test(arguments: ["rotate", "expire", "stale", "replace"])
+    func aRefreshCannotOutliveItsContent(_ change: String) async throws {
+        try await put("build", Self.start.setting("staleAfter", to: .number(change == "stale" ? 5 : 28800)))
+        try await deliver(at: now)
+        for offset in 1...2 {
+            try await put("build", ["data": ["step": .string(String(offset))]])
+            try await deliver(at: now + offset)
+        }
+        if change == "rotate" {
+            _ = try await send("DELETE", "/v1/activities/build?dismissAfter=0")
+            try await put("build", Self.start)
+        } else if change == "replace" {
+            try await put("build", ["data": ["step": "Done"]])
+        }
+        try await deliver(at: now + (change == "expire" ? Store.activityLifetime : 31))
+        let events: Events = try await send("GET", "/v1/events").decoded()
+        let revisions = events.events.filter { $0.name == "push.update" }.compactMap { $0.detail["revision"] }
+        #expect(revisions == (change == "replace" ? [.number(2), .number(3), .number(4)] : [.number(2), .number(3)]))
+        if change == "rotate" { #expect(push.sent.count(where: { $0 == "start" }) == 2) }
+    }
+
+    @Test func aNewRevisionOvertakesAClaimedRefresh() async throws {
+        try await put("build", Self.start)
+        try await deliver(at: now)
+        for offset in 1...2 {
+            try await put("build", ["data": ["step": .string(String(offset))]])
+            try await deliver(at: now + offset)
+        }
+        let refresh = try #require(try await store.claim(now: now + 31, limit: 1).first)
+        try await put("build", ["data": ["step": "Done"]])
+        try await Delivery(store: store, push: push, shutdown: Shutdown()).deliver(refresh, now: now + 31)
+        try await deliver(at: now + 32)
+        #expect(push.sent == ["createChannel", "start", "update 10", "update 5", "update 10"])
+        let updated = try Self.contentState(#require(push.layouts.last))
+        #expect(updated.layout?.lockScreen.content == .text("Done"))
+    }
+
+    @Test func renewalAtTheDeadlineDoesNotWriteToTheOldChannel() async throws {
+        let body = try Self.start.setting("endAfter", to: .number(28800))
+        let first = try await put("build", body)
+        try await deliver(at: now)
+        let deadline = now + Store.activityLifetime - 60
+        let successor: Identified = try await send("PUT", "/v1/activities/build", body: body, at: Double(deadline)).decoded()
+        #expect(successor.id != first.id)
+        try await deliver(at: deadline)
+        let events: Events = try await send("GET", "/v1/events").decoded()
+        #expect(events.events.filter { $0.name == "push.start" }.compactMap(\.activity) == [first.id, successor.id])
+        #expect(events.events.first { $0.name == "push.end" }?.activity == first.id)
+        #expect(push.activityAlerts == ["Live Activity started", "Live Activity started"])
+    }
+
     @Test func startsCoalescesUpdatesAndEnds() async throws {
         try await put("build", Self.start)
         try await deliver(at: now)

@@ -301,7 +301,7 @@ extension Activity {
             aps.alert = Payload.Alert(title: alert.title ?? title, body: alert.body,
                                       sound: alert.sound == true ? "default" : nil)
         }
-        if event != .end { aps.staleDate = staleDate(at: now) }
+        if event != .end { aps.staleDate = staleDate(at: refreshFrom ?? now) }
         aps.relevanceScore = relevance
         aps.dismissalDate = event == .end ? dismissAt : nil
         return Payload(aps: aps)

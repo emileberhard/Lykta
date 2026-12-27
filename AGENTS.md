@@ -95,7 +95,9 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   applies every readable gateway-computed `ActionUpdate` to a live activity,
   unless a newer answer overtakes it within `Model.tapInterval`.
   The gateway stamps each answer with its own clock, at least one millisecond
-  above the last push and answer. `Store.claim` sends update and end pushes
+  above the last push and answer. Start completion and first observation
+  advance the push fence. Only the newest unexpired revision can receive a
+  paced refresh, without another alert or extending its stale date. `Store.claim` sends update and end pushes
   only in a later whole second than both. Preserve both rules so ActivityKit
   can order pushes and answers. On a phone that applies every answer, 0.22.0
   or later, a tap's own push also waits `Store.tapAnswerHold` seconds after

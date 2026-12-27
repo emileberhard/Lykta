@@ -34,6 +34,7 @@ For each Live Activity:
 - its delivery state and what the phone reports about it, such as active,
   ended or dismissed
 - when it started, last changed and ends, which the app shows
+- the revision and original send time for a pending refresh of the latest content
 - each button press and toggle change, its time and the names of data fields
   it can change, kept for one day so your agents can act on the tap and an
   older write can preserve later taps

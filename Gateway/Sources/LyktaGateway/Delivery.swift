@@ -8,9 +8,10 @@ enum Job: Sendable {
 }
 
 struct ActivityJob: Sendable {
-    enum PriorityReason: String, Sendable { case interval, alert, tap, paced }
+    enum PriorityReason: String, Sendable { case interval, alert, tap, paced, refresh }
 
     let activity: Activity
+    let claimedAt: Int
     let priorityReason: PriorityReason?
     var immediate: Bool { priorityReason != .paced }
     let environment: PushEnvironment
@@ -86,7 +87,7 @@ struct Delivery: Sendable {
                 }
                 for job in try await store.claim(now: now, limit: Self.concurrency) {
                     group.addTask {
-                        try await store.finish(job, try await send(job, now: now), now: now)
+                        try await deliver(job, now: Int(Date().timeIntervalSince1970))
                     }
                 }
                 guard !shutdown.isRequested else { return }
@@ -101,6 +102,14 @@ struct Delivery: Sendable {
                 try await store.changes.wait(since: seen, timeout: .milliseconds(250))
             }
         }
+    }
+
+    func deliver(_ job: Job, now: Int) async throws {
+        if case let .activity(update) = job, update.priorityReason == .refresh,
+           try await store.discardObsoleteRefresh(update.activity, now: now) { return }
+        let stamp = if case let .activity(update) = job { update.claimedAt } else { now }
+        let attempt = try await send(job, now: stamp)
+        try await store.finish(job, attempt, now: Int(Date().timeIntervalSince1970))
     }
 
     func send(_ job: Job, now: Int) async throws -> Attempt {

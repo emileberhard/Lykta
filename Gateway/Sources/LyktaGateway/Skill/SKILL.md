@@ -351,7 +351,9 @@ recent ones:
 | `error` | Why delivery failed or the activity ended, or `null` |
 | `layoutReadable` | Whether the phone could draw the current content, or `null` before it reports. `false` means it shows only the title |
 
-Accepted means Apple took the push, not that the phone displayed it.
+Accepted means Apple took the push. Only the phone can confirm what it
+displayed. After a burst the gateway can send its last update again at
+priority 10, without repeating an alert or moving the stale date.
 
 ## Debug
 

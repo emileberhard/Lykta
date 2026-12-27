@@ -359,9 +359,14 @@ priority 10 when it carries an alert or when the activity's last accepted
 priority 10 update is at least `Store.immediateUpdateInterval` old, and at 5
 otherwise. A card that changes once a minute goes entirely at 10, and a
 burst, such as taps on a remote control, spends one such push per half minute
-while the rest keep priority 5's best effort. The cost is that the last
-update of a burst is not sent again at 10, so it can be late or lost as every
-update could before. `Store` decides when it claims the update and
+while the rest keep priority 5's best effort. The final paced update gets
+one more opportunity at 10 when the interval opens. An immediate update
+claimed before the first phone report also gets one after that report because
+the phone may have joined the channel too late. The additive
+`refresh_revision` and `refresh_from` columns bind this to the accepted
+revision and its original stale date across restarts. A new revision,
+staleness, expiry or end supersedes it. The refresh has no alert and uses
+the same backoff. It costs a push even if the original reached the phone. `Store` decides when it claims the update and
 records the time only when Apple accepts it, so an update Apple throttles
 keeps its priority. Unmeasured: the size of the budget, and what iOS does
 with priority 10 pushes beyond it.
@@ -383,6 +388,11 @@ While an activity is starting or live, delivery checks its APNs environment
 every five seconds. An existing push-origin connection that has been idle
 for at least 90 seconds gets a keyless GET with no device, channel or payload.
 The probe and pushes share the same session.
+
+A full PUT at a scheduled end retires the old activity in the same
+transaction even if delivery has not run yet. Its name can then start a
+new activity with its own channel and start alert. Data alone cannot
+restart it.
 
 **Each token finds its APNs environment.** A token works only in the
 environment of the build that obtained it, and a phone can move between Xcode,
@@ -464,8 +474,10 @@ The gateway gives each answer the later of its arrival, the last claimed push
 and the last answer, plus 1 ms. Update and end pushes wait for a whole-second
 timestamp above both the last push and last answer. The fallback push can
 therefore wait until the next second, with coalescing and the existing 250 ms
-delivery wake-up bound. This ordering relies on ActivityKit's observed
-behavior and the gateway clock keeping up with the phone's creation clock.
+delivery wake-up bound. Start completion and the first report of the activity
+advance the push fence too. Neither the claim nor even APNs acceptance
+proves the phone has created it yet. This ordering still relies on the
+gateway clock keeping up with the phone's creation clock.
 
 A phone that applies every readable answer, Lykta 0.22.0 or later by its
 reported app version, already shows a tap's result, so the gateway holds
