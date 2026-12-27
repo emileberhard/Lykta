@@ -400,6 +400,8 @@ def engine_app():
         with tempfile.TemporaryDirectory(prefix=".", dir=APPS) as staging:
             shutil.copytree(BUILD / "Build" / "Products" / "Debug-maccatalyst" / "LyktaRender.app", Path(staging) / key / "LyktaRender.app",
                             symlinks=True)
+            if engine_key() != key:
+                raise RenderError("renderer inputs changed during the build; render again with the saved sources")
             (Path(staging) / key).rename(app)
     return key
 
