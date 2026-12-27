@@ -133,8 +133,10 @@ actor Store {
 
     func sync(_ device: Device, report: DeviceReport, now: Int) throws -> SyncResult {
         let result = try db.transaction {
-            let previous = try db.query("SELECT bundle_instance FROM devices WHERE id = ?", device.id).first?
-                .optionalText("bundle_instance", as: UUID.init(uuidString:))
+            guard let row = try db.query("SELECT bundle_instance FROM devices WHERE id = ?", device.id).first else {
+                throw APIError.unauthorized
+            }
+            let previous = try row.optionalText("bundle_instance", as: UUID.init(uuidString:))
             let notifications = report.notifications
             try db.run("""
                 UPDATE devices SET push_token = COALESCE(?, push_token), app_version = ?, layout_version = ?, bundle_instance = ?,
