@@ -403,7 +403,13 @@ the composer, because the release uploads them.
 Self-hosters build the gateway image from a tagged commit, passing the tag as
 `--build-arg LYKTA_VERSION`, and the app from Xcode with their own
 `iOS/Config/Local.xcconfig`. Gateway state lives in SQLite, so replacing the
-container is safe. On SIGTERM the gateway stops claiming pushes and starts no
+container is safe. For a planned replacement, the updater holds
+`update.lock` through recovery and health, signals idle polls via
+`admission.waiting` and takes exclusive `admission` before every switch,
+stop or restart. The gateway holds shared admission from the first HTTP
+bytes through response completion and from claims through delivery finish.
+Never unlink a lock file to reopen admission.
+On SIGTERM the gateway stops claiming pushes and starts no
 further request for a claimed one, finishes the requests in flight within
 APNs' 15-second timeout while still accepting API requests, then closes its
 listener after at most five more seconds; give the container a stop grace

@@ -157,8 +157,12 @@ struct API: Sendable {
                 let remaining = deadline - ContinuousClock.now
                 guard remaining > .zero else { break }
                 try await store.action.wait(since: seen, timeout: min(remaining, .milliseconds(250)))
+                guard ContinuousClock.now < deadline else { break }
                 let generation = store.action.generation
-                guard generation != seen, ContinuousClock.now < deadline else { continue }
+                if generation == seen {
+                    if try shutdown.maintenance?.waiting == true { break }
+                    continue
+                }
                 seen = generation
                 actions = try await store.actions(device, after: cursor, limit: 100)
             }
@@ -296,9 +300,12 @@ struct API: Sendable {
             let wait = try Self.wait(request)
             let poll = await renders.beginPoll()
             var job: RenderJob?
+            let earliestReturn = ContinuousClock.now + .milliseconds(250)
             try await waiting(wait, on: renders.signal) {
                 job = await renders.claim(for: poll)
-                return job != nil
+                if job != nil { return true }
+                guard ContinuousClock.now >= earliestReturn else { return false }
+                return try shutdown.maintenance?.waiting == true
             }
             return job.map { Self.json(200, $0) } ?? .noContent
         case ("PUT", "v1/render/jobs/{id}"):

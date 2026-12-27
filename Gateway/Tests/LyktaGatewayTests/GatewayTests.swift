@@ -270,6 +270,33 @@ struct GatewayTests {
         #expect(try original.data.value(at: "count") == .number(0))
     }
 
+    @Test func aClaimedStartHoldsAdmissionUntilDeliveryFinishes() async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path
+        let shutdown = try Shutdown(maintenance: Maintenance(path: path))
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(atPath: path + ".waiting")
+        }
+        let owner = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        let entered = Signal(), resume = Signal()
+        let push = FakePush {
+            entered.notify()
+            do { try await resume.requireChange(since: 0) }
+            catch { Issue.record(error) }
+        }
+        try await put("build", Self.start)
+        async let run: Void = Delivery(store: store, push: push, shutdown: shutdown).run()
+        defer { shutdown.request(); resume.notify() }
+        try await entered.requireChange(since: 0)
+        #expect(flock(owner.fileDescriptor, LOCK_EX | LOCK_NB) != 0)
+        shutdown.request()
+        resume.notify()
+        try await run
+        #expect(flock(owner.fileDescriptor, LOCK_EX | LOCK_NB) == 0)
+        #expect(try await status("build").delivery == "accepted")
+        try owner.close()
+    }
+
     @Test func aBlockedStoreDoesNotExtendAnEmptyActionWait() async throws {
         func stall(_ store: isolated Store) {
             Thread.sleep(forTimeInterval: 1.6)

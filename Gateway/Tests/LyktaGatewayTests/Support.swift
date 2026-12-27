@@ -92,6 +92,11 @@ final class FakePush: PushService {
     }
 
     private let state = Mutex(State())
+    private let beforeStart: @Sendable () async -> Void
+
+    init(beforeStart: @escaping @Sendable () async -> Void = {}) {
+        self.beforeStart = beforeStart
+    }
 
     var sent: [String] { state.withLock { $0.sent } }
 
@@ -118,6 +123,7 @@ final class FakePush: PushService {
             let aps: APS
         }
         try check(payload)
+        await beforeStart()
         let alert = try? JSONDecoder().decode(Sent.self, from: payload).aps.alert
         try record(alert.map { !$0.title.isEmpty && !$0.body.isEmpty } == true ? "start" : "start without an alert title and body", to: environment)
         return "unique-\(id)"

@@ -73,29 +73,44 @@ struct Delivery: Sendable {
     private static let concurrency = 4
 
     func run() async throws {
-        try await store.recover(now: Int(Date().timeIntervalSince1970))
-        await removeOrphanedChannels()
+        var recovered = false
         var lastHousekeep = 0
         var lastKeepWarmCheck = 0
         try await withThrowingDiscardingTaskGroup { group in
             while !shutdown.isRequested {
                 let seen = store.changes.generation
-                let now = Int(Date().timeIntervalSince1970)
-                if now - lastHousekeep >= 60 {
-                    try await store.housekeep(now: now)
-                    lastHousekeep = now
-                }
-                for job in try await store.claim(now: now, limit: Self.concurrency) {
-                    group.addTask {
-                        try await deliver(job, now: Int(Date().timeIntervalSince1970))
+                do {
+                    let lease = try shutdown.maintenance?.admit()
+                    if shutdown.maintenance != nil && lease == nil {
+                        try await Task.sleep(for: .milliseconds(50))
+                        continue
                     }
-                }
-                guard !shutdown.isRequested else { return }
-                if now - lastKeepWarmCheck >= 5 {
-                    lastKeepWarmCheck = now
-                    for environment in try await store.activePushEnvironments().intersection(push.environments) {
-                        group.addTask {
-                            if !shutdown.isRequested { await push.keepWarm(environment: environment) }
+                    defer { withExtendedLifetime(lease) {} }
+                    if !recovered {
+                        try await store.recover(now: Int(Date().timeIntervalSince1970))
+                        await removeOrphanedChannels()
+                        recovered = true
+                    }
+                    guard !shutdown.isRequested else { return }
+                    let now = Int(Date().timeIntervalSince1970)
+                    if now - lastHousekeep >= 60 {
+                        try await store.housekeep(now: now)
+                        lastHousekeep = now
+                    }
+                    for job in try await store.claim(now: now, limit: Self.concurrency) {
+                        group.addTask { [lease] in
+                            defer { withExtendedLifetime(lease) {} }
+                            try await deliver(job, now: Int(Date().timeIntervalSince1970))
+                        }
+                    }
+                    guard !shutdown.isRequested else { return }
+                    if now - lastKeepWarmCheck >= 5 {
+                        lastKeepWarmCheck = now
+                        for environment in try await store.activePushEnvironments().intersection(push.environments) {
+                            group.addTask { [lease] in
+                                defer { withExtendedLifetime(lease) {} }
+                                if !shutdown.isRequested { await push.keepWarm(environment: environment) }
+                            }
                         }
                     }
                 }

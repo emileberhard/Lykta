@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -22,6 +23,9 @@ class UpdateTests(unittest.TestCase):
         (self.root / 'current').symlink_to(self.previous)
         self.state = self.root / 'state'
         self.database = self.root / 'live.sqlite'
+        self.admission = self.root / 'admission'
+        self.admission.touch()
+        self.admission.with_suffix('.waiting').touch()
         self.enterContext(patch.multiple(updater, ROOT=self.root, STATE=self.state, DATABASE=self.database))
         self.enterContext(patch.object(updater.os, 'umask'))
         self.enterContext(patch.object(updater, 'preflight'))
@@ -33,6 +37,52 @@ class UpdateTests(unittest.TestCase):
             destination.write_bytes(b'bundle' if url.endswith('.json') else b'binary')
 
         self.enterContext(patch.object(updater, 'fetch', side_effect=fetch))
+
+    def test_busy_gateway_defers_without_switching_and_keeps_admitting(self):
+        def another_request(_):
+            with self.admission.open('rb') as other:
+                fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+        with self.admission.open('rb') as work, patch.object(updater.time, 'monotonic', side_effect=[0, 1, 61]), \
+                patch.object(updater.time, 'sleep', side_effect=another_request) as sleep, patch.object(updater.subprocess, 'run') as run:
+            fcntl.flock(work, fcntl.LOCK_SH)
+            with self.assertRaises(updater.Busy):
+                updater.activate(self.previous, self.root / 'releases/0.18.0', 1)
+            sleep.assert_called_once()
+            run.assert_not_called()
+        self.assertEqual((self.root / 'current').resolve(), self.previous.resolve())
+        self.assertFalse((self.state / 'pending.json').exists())
+        with updater.idle_gateway():
+            with self.assertRaises(updater.Busy), updater.idle_gateway():
+                self.fail('second owner acquired the fence')
+
+    def test_failure_and_recovery_hold_the_fence_only_during_switches(self):
+        self.state.mkdir()
+        candidate = self.root / 'releases/0.18.0'
+        candidate.mkdir()
+        transitions = []
+
+        def command(args, **options):
+            with self.admission.open('rb') as work, self.assertRaises(BlockingIOError):
+                fcntl.flock(work, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            transitions.append(args[1])
+            if args[1] == 'stop':
+                raise RuntimeError('interrupted rollback')
+
+        def check(expected, public):
+            with self.admission.open('rb') as work:
+                fcntl.flock(work, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return expected == self.previous.name
+
+        with patch.object(updater, 'schema', return_value=1), patch.object(updater, 'wait_for', side_effect=check), \
+                patch.object(updater.subprocess, 'run', side_effect=command), patch.object(updater, 'healthy', return_value=False):
+            with self.assertRaisesRegex(RuntimeError, 'interrupted rollback'):
+                updater.activate(self.previous, candidate, 1)
+            self.assertTrue((self.state / 'pending.json').exists())
+            updater.recover()
+        self.assertEqual(transitions, ['restart', 'stop', 'restart'])
+        self.assertEqual((self.root / 'current').resolve(), self.previous.resolve())
+        self.assertFalse((self.state / 'pending.json').exists())
 
     def test_failed_attestation_keeps_running_binary_and_alerts(self):
         def reject(arguments, **options):

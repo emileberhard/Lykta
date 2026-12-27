@@ -57,6 +57,7 @@ docker run --detach --name lykta --restart unless-stopped --stop-timeout 30 \
 | `LYKTA_MAX_LIVE_ACTIVITIES` | 5 | Live activities per phone |
 | `LYKTA_HOST`, `LYKTA_PORT` | 127.0.0.1, 8080 | Listener; the image listens on all interfaces |
 | `LYKTA_DATABASE` | `lykta.sqlite` | SQLite path; `/data/lykta.sqlite` in the image |
+| `LYKTA_ADMISSION_FILE` | | Local lock path for the [VPS updater](../../../deploy/vps/README.md). Leave unset without a cooperating maintenance owner. |
 | `LYKTA_RENDER_TOKEN_SHA256` | | SHA-256 in hex of the [render worker's](#previews) token; without it, previews answer `render_unavailable` |
 
 At least one key pair is required. A legacy key valid in both environments

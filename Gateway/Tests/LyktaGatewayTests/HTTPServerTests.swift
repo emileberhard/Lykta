@@ -1,3 +1,4 @@
+import Foundation
 import NIOCore
 import NIOEmbedded
 import NIOHTTP1
@@ -28,9 +29,36 @@ struct HTTPServerTests {
         #expect(throws: HTTPParserError.invalidEOFState) { try channel.finish(acceptAlreadyClosed: true) }
     }
 
-    private func connection() throws -> EmbeddedChannel {
+    @Test func aPipelinedFragmentAndAnUnflushedResponseHoldAdmission() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path
+        let maintenance = try Maintenance(path: path)
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(atPath: path + ".waiting")
+        }
+        let channel = try connection(RequestAdmission(maintenance))
+        let owner = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        let request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        try channel.writeInbound(ByteBuffer(string: request + "G"))
+        try channel.writeOutbound(HTTPServerResponsePart.head(.init(version: .http1_1, status: .noContent)))
+        try channel.writeOutbound(HTTPServerResponsePart.end(nil))
+        #expect(flock(owner.fileDescriptor, LOCK_EX | LOCK_NB) != 0)
+        try channel.writeInbound(ByteBuffer(string: "ET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+        try channel.writeOutbound(HTTPServerResponsePart.head(.init(version: .http1_1, status: .noContent)))
+        let written = channel.write(HTTPServerResponsePart.end(nil))
+        #expect(flock(owner.fileDescriptor, LOCK_EX | LOCK_NB) != 0)
+        channel.flush()
+        try written.wait()
+        #expect(flock(owner.fileDescriptor, LOCK_EX | LOCK_NB) == 0)
+        #expect(try maintenance.admit() == nil)
+        try owner.close()
+        #expect(try maintenance.admit() != nil)
+        _ = try channel.finish()
+    }
+
+    private func connection(_ admission: RequestAdmission? = nil) throws -> EmbeddedChannel {
         let channel = EmbeddedChannel()
-        try HTTPServer.configure(channel.pipeline.syncOperations)
+        try HTTPServer.configure(channel.pipeline.syncOperations, admission: admission)
         try channel.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 80)).wait()
         return channel
     }

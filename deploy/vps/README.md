@@ -91,6 +91,25 @@ prolonged VPS and Cloudflare lifecycle failures could breach it. This residual
 risk is accepted by the operator. An indefinitely locked restic repository
 cannot meet the deletion policy because snapshots share old pack objects.
 
+### Planned restarts
+
+Roll out a participating gateway and the unit setting
+`LYKTA_ADMISSION_FILE=/var/lib/lykta/admission` together during an idle
+window before enabling this updater. Only use it with participating
+binaries, including the rollback target. The gateway creates the admission
+files. Missing files stop the update. Never remove or replace them while
+either side runs.
+
+A host maintenance owner must take the same exclusive locks in order.
+Hold `/var/lib/lykta-deploy/update.lock` through recovery and health.
+Take `/var/lib/lykta/admission.waiting` to let empty polls return, then
+try `/var/lib/lykta/admission` exclusively while the gateway still admits
+work. Defer after 60 seconds of contention. Hold both through the switch
+and restart, then close them before probing health. Acquire both again
+before rollback. The gateway returns 503 during an exclusive fence and
+leaves unclaimed deliveries queued. Closing the owner's descriptors
+reopens admission, including on failure.
+
 An update preflights in simulation without APNs keys, retains the previous
 binary and a consistent local database copy, drains before replacement and
 checks both local and public versions. On failure it rolls back only when the

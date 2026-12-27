@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 import urllib.request
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 ROOT = Path('/opt/lykta')
@@ -135,6 +135,34 @@ def prune_backups():
             path.unlink()
 
 
+class Busy(Exception):
+    pass
+
+
+def claim(file):
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+        raise Busy from error
+
+
+@contextmanager
+def idle_gateway():
+    admission = DATABASE.with_name('admission')
+    with admission.with_suffix('.waiting').open('rb') as waiting, admission.open('rb') as work:
+        claim(waiting)
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                claim(work)
+                break
+            except Busy:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+        yield
+
+
 def recover():
     pending = STATE / 'pending.json'
     if not pending.exists():
@@ -145,11 +173,13 @@ def recover():
         if not healthy(new, 'https://lykta.esmadil.se/v1/version'):
             raise RuntimeError('New gateway is healthy locally but public ingress is unavailable')
     else:
-        if schema() != record['schema']:
-            raise RuntimeError('Gateway schema changed; automatic rollback is unsafe')
-        switch(ROOT / 'releases' / old)
-        if not healthy(old, 'http://127.0.0.1:8450/v1/version'):
-            subprocess.run(['systemctl', 'restart', 'lykta-gateway.service'], check=True, timeout=45)
+        already_running = healthy(old, 'http://127.0.0.1:8450/v1/version')
+        with idle_gateway():
+            if schema() != record['schema']:
+                raise RuntimeError('Gateway schema changed; automatic rollback is unsafe')
+            switch(ROOT / 'releases' / old)
+            if not already_running:
+                subprocess.run(['systemctl', 'restart', 'lykta-gateway.service'], check=True, timeout=45)
         if not wait_for(old, public=True):
             raise RuntimeError('Recovered gateway did not pass public health')
         (STATE / f'failed-{new}').touch()
@@ -213,34 +243,45 @@ def install(number, tag, assets):
         finally:
             next_backup.unlink(missing_ok=True)
         prune_backups()
-        journal({'previous': running, 'candidate': tag, 'schema': before})
-        switch(release)
-        try:
-            subprocess.run(['systemctl', 'restart', 'lykta-gateway.service'], check=True, timeout=45)
-            if not wait_for(tag, public=True):
-                raise RuntimeError('New gateway did not become healthy through public ingress')
-        except Exception:
-            subprocess.run(['systemctl', 'stop', 'lykta-gateway.service'], check=True, timeout=45)
-            if schema() == before:
-                switch(current)
-                subprocess.run(['systemctl', 'start', 'lykta-gateway.service'], check=True, timeout=45)
-                if not wait_for(running, public=True):
-                    raise RuntimeError('Rollback did not pass public health')
-                (STATE / f'failed-{tag}').touch()
-                (STATE / 'pending.json').unlink()
-            raise
-        (STATE / 'pending.json').unlink()
+        activate(current, release, before)
         for old in (ROOT / 'releases').iterdir():
             if old.is_dir() and old not in {current, release}:
                 shutil.rmtree(old)
         print(f'Gateway {tag} is healthy through public ingress')
 
 
+def activate(current, release, before):
+    running, tag = current.name, release.name
+    pending = STATE / 'pending.json'
+    try:
+        with idle_gateway():
+            journal({'previous': running, 'candidate': tag, 'schema': before})
+            switch(release)
+            subprocess.run(['systemctl', 'restart', 'lykta-gateway.service'], check=True, timeout=45)
+        if not wait_for(tag, public=True):
+            raise RuntimeError('New gateway did not become healthy through public ingress')
+    except Exception:
+        if not pending.exists():
+            raise
+        with idle_gateway():
+            if schema() != before:
+                raise RuntimeError('Gateway schema changed; automatic rollback is unsafe')
+            subprocess.run(['systemctl', 'stop', 'lykta-gateway.service'], check=True, timeout=45)
+            switch(current)
+            subprocess.run(['systemctl', 'start', 'lykta-gateway.service'], check=True, timeout=45)
+        if not wait_for(running, public=True):
+            raise RuntimeError('Rollback did not pass public health')
+        (STATE / f'failed-{tag}').touch()
+        pending.unlink()
+        raise
+    pending.unlink()
+
+
 def main():
     os.umask(0o077)
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE / 'update.lock').open('w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        claim(lock)
         recover()
         prune_backups()
         candidate = latest()
@@ -251,6 +292,9 @@ def main():
 def run():
     try:
         main()
+        return 0
+    except Busy:
+        print('Gateway busy. Deferring the update to the next run.')
         return 0
     except Exception as error:
         print(f'Lykta update failed: {type(error).__name__}: {error}', file=sys.stderr)

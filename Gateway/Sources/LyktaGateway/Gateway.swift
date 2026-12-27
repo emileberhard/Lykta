@@ -59,7 +59,7 @@ enum Gateway {
                 push = try APNs(bundleID: bundleID, teamID: teamID, keys: keys)
                 appID = "\(teamID).\(bundleID)"
             }
-            let shutdown = Shutdown()
+            let shutdown = try Shutdown(maintenance: settings["LYKTA_ADMISSION_FILE"].map(Maintenance.init))
             let signals = shutdown.onSignals([SIGTERM, SIGINT])
             let api = API(store: store, maximumDevices: try number("LYKTA_MAX_DEVICES", default: 100),
                           maximumLiveActivities: try number("LYKTA_MAX_LIVE_ACTIVITIES", default: 5), environments: push.environments,

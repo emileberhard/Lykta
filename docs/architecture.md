@@ -1014,6 +1014,25 @@ instead of preparing it again.
 
 ### Gateway operations
 
+**The gateway admits work under shared leases.** The VPS updater and host
+maintenance serialize on `update.lock`. A separate waiting lock lets empty
+action and renderer polls finish while requests are still welcome. The
+exclusive admission lock is the idle check and the fence in one operation.
+A timeout leaves admission open. A crashed owner drops its locks, and
+journal recovery fences again before switching. Health runs with admission
+open, so a failed candidate must be fenced again before rollback.
+
+With `LYKTA_ADMISSION_FILE` configured, the listener takes a shared lease
+on the first bytes. It feeds the last byte of each read separately to the
+HTTP decoder so a pipelined header fragment following a complete request
+keeps the lease. Count message ends before pipelining can buffer them.
+Release after the last ordered response write completes, or after the
+disconnected request handler exits. Idle keep-alive connections hold
+nothing. Delivery shares a lease with every job claimed in the batch
+through the store's finish transaction, including during shutdown. This
+requires a local filesystem with cooperating locks. Counting only complete
+bodies or waiting longer after a stop would still race new arrivals.
+
 **Credentials.** Each phone gets a device secret and an agent token, both 256
 random bits stored as SHA-256 hashes. Registration needs proof, so a script
 cannot use up the device limit. The app attests a new App Attest key over a

@@ -1,3 +1,4 @@
+import Foundation
 import NIOCore
 import NIOHTTP1
 import NIOPosix
@@ -61,8 +62,10 @@ final class HTTPServer: Sendable {
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
             .bind(host: host, port: port) { channel in
                 channel.eventLoop.makeCompletedFuture {
-                    try Self.configure(channel.pipeline.syncOperations)
-                    return try NIOAsyncChannel<HTTPServerRequestPart, HTTPServerResponsePart>(wrappingChannelSynchronously: channel)
+                    let admission = self.shutdown.maintenance.map(RequestAdmission.init)
+                    try Self.configure(channel.pipeline.syncOperations, admission: admission)
+                    let connection = try NIOAsyncChannel<HTTPServerRequestPart, HTTPServerResponsePart>(wrappingChannelSynchronously: channel)
+                    return (connection, NIOLoopBound(admission, eventLoop: channel.eventLoop))
                 }
             }
         try await withThrowingDiscardingTaskGroup { group in
@@ -74,8 +77,11 @@ final class HTTPServer: Sendable {
             try await withThrowingDiscardingTaskGroup { connections in
                 do {
                     try await server.executeThenClose { accepted in
-                        for try await connection in accepted {
-                            connections.addTask { [self] in try? await serve(connection) }
+                        for try await (connection, admission) in accepted {
+                            connections.addTask { [self] in
+                                defer { withExtendedLifetime(admission) {} }
+                                try? await serve(connection)
+                            }
                         }
                     }
                 } catch {
@@ -91,9 +97,14 @@ final class HTTPServer: Sendable {
         }
     }
 
-    static func configure(_ pipeline: ChannelPipeline.SynchronousOperations) throws {
+    static func configure(_ pipeline: ChannelPipeline.SynchronousOperations, admission: RequestAdmission? = nil) throws {
         try pipeline.addHandler(IdleStateHandler(allTimeout: .seconds(30)))
+        if let admission { try pipeline.addHandler(admission) }
         try pipeline.configureHTTPServerPipeline(withErrorHandling: true)
+        if let admission {
+            let serializer = try pipeline.handler(type: HTTPServerPipelineHandler.self)
+            try pipeline.addHandler(ResponseCompletion(admission), position: .before(serializer))
+        }
         try pipeline.addHandler(CloseWhenIdle())
     }
 
@@ -132,6 +143,78 @@ final class HTTPServer: Sendable {
                 }
             }
         }
+    }
+}
+
+final class RequestAdmission: ChannelInboundHandler {
+    typealias InboundIn = ByteBuffer
+    typealias InboundOut = ByteBuffer
+
+    private let maintenance: Maintenance
+    private var lease: FileHandle?
+    private var partial = false
+    private var outstanding = 0
+
+    init(_ maintenance: Maintenance) {
+        self.maintenance = maintenance
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        var bytes = unwrapInboundIn(data)
+        guard bytes.readableBytes > 0 else { return }
+        if lease == nil {
+            do { lease = try maintenance.admit() }
+            catch {
+                context.fireErrorCaught(error)
+                context.close(promise: nil)
+                return
+            }
+            guard lease != nil else {
+                let channel = context.channel
+                let busy = ByteBuffer(string: "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\nRetry-After: 1\r\n\r\n")
+                context.writeAndFlush(NIOAny(IOData.byteBuffer(busy))).whenComplete { _ in channel.close(promise: nil) }
+                return
+            }
+        }
+        if bytes.readableBytes > 1 {
+            context.fireChannelRead(wrapInboundOut(bytes.readSlice(length: bytes.readableBytes - 1)!))
+        }
+        partial = true
+        context.fireChannelRead(wrapInboundOut(bytes))
+    }
+
+    fileprivate func received() {
+        partial = false
+        outstanding += 1
+    }
+
+    fileprivate func completed() {
+        outstanding -= 1
+        if outstanding == 0 && !partial { lease = nil }
+    }
+}
+
+private final class ResponseCompletion: ChannelDuplexHandler {
+    typealias InboundIn = HTTPServerRequestPart
+    typealias OutboundIn = HTTPServerResponsePart
+    private let admission: RequestAdmission
+
+    init(_ admission: RequestAdmission) { self.admission = admission }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        if case .end = unwrapInboundIn(data) { admission.received() }
+        context.fireChannelRead(data)
+    }
+
+    func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+        guard case .end = unwrapOutboundIn(data) else {
+            context.write(data, promise: promise)
+            return
+        }
+        let completion = promise ?? context.eventLoop.makePromise(of: Void.self)
+        let owner = NIOLoopBound(admission, eventLoop: context.eventLoop)
+        completion.futureResult.whenComplete { _ in owner.value.completed() }
+        context.write(data, promise: completion)
     }
 }
 
