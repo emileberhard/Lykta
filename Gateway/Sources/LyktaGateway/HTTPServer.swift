@@ -61,8 +61,7 @@ final class HTTPServer: Sendable {
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
             .bind(host: host, port: port) { channel in
                 channel.eventLoop.makeCompletedFuture {
-                    try channel.pipeline.syncOperations.addHandlers(IdleStateHandler(readTimeout: .seconds(30)), CloseWhenIdle())
-                    try channel.pipeline.syncOperations.configureHTTPServerPipeline(withErrorHandling: true)
+                    try Self.configure(channel.pipeline.syncOperations)
                     return try NIOAsyncChannel<HTTPServerRequestPart, HTTPServerResponsePart>(wrappingChannelSynchronously: channel)
                 }
             }
@@ -90,6 +89,12 @@ final class HTTPServer: Sendable {
                 connections.cancelAll()
             }
         }
+    }
+
+    static func configure(_ pipeline: ChannelPipeline.SynchronousOperations) throws {
+        try pipeline.addHandler(IdleStateHandler(allTimeout: .seconds(30)))
+        try pipeline.configureHTTPServerPipeline(withErrorHandling: true)
+        try pipeline.addHandler(CloseWhenIdle())
     }
 
     private func serve(_ connection: NIOAsyncChannel<HTTPServerRequestPart, HTTPServerResponsePart>) async throws {
@@ -134,12 +139,25 @@ private struct ListenerClosed: Error, CustomStringConvertible {
     var description: String { "The HTTP listener closed unexpectedly." }
 }
 
-private final class CloseWhenIdle: ChannelInboundHandler {
-    typealias InboundIn = NIOAny
+private final class CloseWhenIdle: ChannelDuplexHandler {
+    typealias InboundIn = HTTPServerRequestPart
+    typealias OutboundIn = HTTPServerResponsePart
+
+    private var awaitingResponse = false
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        if case .end = unwrapInboundIn(data) { awaitingResponse = true }
+        context.fireChannelRead(data)
+    }
+
+    func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+        if case .head = unwrapOutboundIn(data) { awaitingResponse = false }
+        context.write(data, promise: promise)
+    }
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
         if event is IdleStateHandler.IdleStateEvent {
-            context.close(promise: nil)
+            if !awaitingResponse { context.close(promise: nil) }
         } else {
             context.fireUserInboundEventTriggered(event)
         }

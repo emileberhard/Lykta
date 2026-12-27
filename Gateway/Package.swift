@@ -29,6 +29,9 @@ let package = Package(
             ],
             resources: [.embedInCode("Skill")]
         ),
-        .testTarget(name: "LyktaGatewayTests", dependencies: ["LyktaGateway"]),
+        .testTarget(name: "LyktaGatewayTests", dependencies: [
+            "LyktaGateway",
+            .product(name: "NIOEmbedded", package: "swift-nio"),
+        ]),
     ]
 )
