@@ -45,8 +45,8 @@ agent, version and model, with a median row. Like the checks, it skips the
 activity `hello`, which setup starts by itself:
 
 - `accepted`: seconds from the start of Harbor's agent phase to the first
-  activity or notification the gateway accepted, or `none` when it accepted
-  none, as the reminder expects.
+  activity, widget or notification the gateway accepted, or `none` when it
+  accepted none, as the reminder expects.
 - `agent`: seconds the agent phase took, including the harness's startup and
   exit.
 - `model calls` (turns) and `tool calls`, counted in the transcript.
