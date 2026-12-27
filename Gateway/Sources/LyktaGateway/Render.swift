@@ -107,7 +107,7 @@ actor RenderQueue {
     private var claimed: [UUID: RenderJob] = [:]
     private var finished: [UUID: Result<RenderReply, APIError>] = [:]
     private var images: [UUID: Image] = [:]
-    private var lastPoll: ContinuousClock.Instant?
+    private var lastPoll: (id: UUID, at: ContinuousClock.Instant)?
 
     init(workerTokenHash: String?) {
         self.workerTokenHash = workerTokenHash
@@ -119,7 +119,7 @@ actor RenderQueue {
 
     func submit(device: UUID, name: Name, input: RenderInput, presentations: [String]) throws(APIError) -> UUID {
         removeExpiredImages()
-        guard let lastPoll, ContinuousClock.now - lastPoll < Self.workerTimeout else {
+        guard let lastPoll, ContinuousClock.now - lastPoll.at < Self.workerTimeout else {
             throw APIError(.renderUnavailable, "No renderer is connected to this gateway. Send the PUT and look at the phone instead.")
         }
         guard pending.count + claimed.count < Self.maximumPending,
@@ -144,13 +144,25 @@ actor RenderQueue {
         finished[id] = nil
     }
 
-    func claim() -> RenderJob? {
-        lastPoll = .now
+    enum Claim {
+        case superseded, waiting, job(RenderJob)
+    }
+
+    func beginPoll() -> UUID {
+        let id = UUID()
+        lastPoll = (id, .now)
         removeExpiredImages()
-        guard !pending.isEmpty else { return nil }
+        signal.notify()
+        return id
+    }
+
+    func claim(for poll: UUID) -> Claim {
+        guard lastPoll?.id == poll else { return .superseded }
+        lastPoll?.at = .now
+        guard !pending.isEmpty else { return .waiting }
         let job = pending.removeFirst()
         claimed[job.id] = job
-        return job
+        return .job(job)
     }
 
     func complete(_ id: UUID, with result: RenderResult) throws(APIError) {

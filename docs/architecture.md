@@ -248,7 +248,10 @@ draws is a PUT that the gateway accepts. SwiftUI does not run on the Linux gatew
 worker on a Mac, `scripts/render --worker` kept running by `deploy/mac-render`,
 long-polls `GET /v1/render/jobs` with its own token, draws each job in light
 and dark, and answers with one sheet and a warning for content taller than
-the system shows. The worker is the only client of its checkout's renderer, so
+the system shows. One worker polls serially per gateway. A new poll replaces any
+older wait, so a connection left behind after a restart cannot take the next
+job. A claimed job still belongs to the worker that took it.
+The worker is the only client of its checkout's renderer, so
 it owns the app itself rather than going through a supervisor: it builds the
 app and draws once before it claims a job, keeps it running for as long as it
 runs, starts it again before a job when it has exited, and fails a job whose
