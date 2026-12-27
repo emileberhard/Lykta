@@ -92,6 +92,14 @@ rollback; neither `parts` nor `use` needs a `Layout.introduced` row. The trade-o
 is unchanged stored and push size: this saves agent output tokens, while
 Deflate already compresses repeated nodes on the wire.
 
+**Picker selection is one data value.** A repeated button writes its
+stable ID. Template filling resolves `if.equals` against the same scoped
+data for previews, press patches, updates and widgets. Two JSON scalars
+compare without conversion. This preserves the existing `if.bool` feature
+gate and avoids a new phone decoder or a flag per option. A gateway
+rollback can deliver stored content but cannot refill an equality template
+until it is replaced.
+
 **Saved parts are snapshots in the template.** Each phone owns at most 64
 named node templates in the gateway's `parts` table. Agent PUT, GET and DELETE
 use the phone's agent token. Saving checks only that the value is a node within
@@ -597,6 +605,14 @@ widget and sends `ifRevision`, which the gateway refuses with 409 if a tap
 landed in between. The gateway checks that revision before merging the
 data. Older action rows have no stored paths and keep nothing. The schema is additive
 and released device wire forms stay readable.
+
+A partial activity or widget PUT supplies `set` instead of `data` and
+replaces existing dot paths only. Null is a value. Omit a key from a full
+replacement to delete it. Reject overlapping writes including `now`, check
+the revision first, then merge later taps exactly as for full data. A partial
+write removing a protected path fails with a conflict. The same transaction
+checks and admits the result for PUT and preview. No separate patch route
+or second revision counter is needed.
 
 The goal is to show any agent-authored control result at ActivityKit speed,
 with the gateway as the content authority. A counter above the last push

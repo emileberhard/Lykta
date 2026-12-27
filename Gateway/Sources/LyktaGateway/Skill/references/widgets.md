@@ -21,6 +21,7 @@ name, and updates it otherwise. Names follow the rules for activities.
 | `title` | Required to create; up to 120 characters. The user picks the widget by this title, and the phone shows it when it cannot draw the layout. |
 | `layout` | Required to create: at least one family, such as `systemSmall`, and optionally `background` and `link`. |
 | `data` | Values for `{{path}}` placeholders. Replaces the previous data. |
+| `set` | Replace existing data paths, e.g. `{"stats.total": 4}`. Omit `data`. Paths cannot overlap each other or `now`. Null sets a value. To remove keys send the whole `data` object. |
 | `now` | `{"path": seconds}` sets each path to the gateway's time plus the seconds, as for activities. |
 | `staleAfter` | Seconds after a change until the widget draws as out of date: Home Screen sizes add a clock badge, and `{"if": "stale"}` holds, which is the only sign in the Lock Screen sizes. |
 | `ifRevision` | Apply the PUT only if the widget is still at this `revision`; otherwise fail with `conflict`. |

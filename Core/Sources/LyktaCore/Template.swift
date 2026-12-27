@@ -1,6 +1,13 @@
 import Foundation
 
 extension JSONValue {
+    fileprivate var isScalar: Bool {
+        switch self {
+        case .array, .object: false
+        case .string, .number, .bool, .null: true
+        }
+    }
+
     public func filled(with data: JSONValue, for surface: Surface) throws(LayoutError) -> JSONValue {
         try PreparedParts(self, saved: [:], for: surface).filled(with: data)
     }
@@ -93,6 +100,13 @@ private struct Template {
             for (key, value) in fields where key != "toggle" {
                 try count(key.utf8.count)
                 filled[key] = try fill(value, at: Self.join(path, key), output: Self.join(output, key), in: scope)
+            }
+            if fields["then"] != nil, case .object = fields["if"], case let .object(condition) = filled["if"] {
+                guard condition.count == 1, case let .array(pair) = condition["equals"], pair.count == 2,
+                      pair.allSatisfy(\.isScalar) else {
+                    throw LayoutError("\(Self.join(path, "if")): equals takes two strings, numbers, booleans or nulls")
+                }
+                filled["if"] = .bool(pair[0] == pair[1])
             }
             if let binding = fields["toggle"] {
                 filled.merge(try bind(binding, at: path, in: scope, existing: filled)) { $1 }

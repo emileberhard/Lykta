@@ -13,12 +13,13 @@ struct Alert: Codable, Equatable, Sendable {
 
 struct ActivityRequest: Decodable, Sendable {
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case title, layout, data, now, alert, staleAfter, endAfter, relevance, ifRevision, cursor
+        case title, layout, data, set, now, alert, staleAfter, endAfter, relevance, ifRevision, cursor
     }
 
     let title: String?
     let layout: JSONValue?
     let data: JSONValue?
+    let set: [String: JSONValue]?
     let now: [String: Double]?
     let alert: Alert?
     let staleAfter: Int?

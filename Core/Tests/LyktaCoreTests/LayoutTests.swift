@@ -135,6 +135,17 @@ struct TemplateTests {
         }
     }
 
+    @Test func equalityComparesExactlyTwoScalarsWithoutCoercion() throws {
+        for (pair, result) in [(#"[1,"1"]"#, false), ("[1,true]", false), ("[null,null]", true), ("[2,2.0]", true)] {
+            let template = try json(#"{"if":{"equals":\#(pair)},"then":"yes"}"#)
+            #expect(try template.filled(with: .null, for: .activity).value(at: "if") == .bool(result))
+        }
+        for pair in ["[]", "[1]", "[1,2,3]", "[[],[]]", "[{},{}]"] {
+            let template = try json(#"{"if":{"equals":\#(pair)},"then":"yes"}"#)
+            #expect(throws: LayoutError.self) { try template.filled(with: .null, for: .widget) }
+        }
+    }
+
     @Test func eachRepeatsItsItemForEveryEntry() throws {
         let template = try json(#"["Steps", {"each": "steps", "as": "step", "do": {"text": "{{step.name}}"}}]"#)
         #expect(try template.filled(with: data, for: .activity) == json(#"["Steps", {"text": "Build"}]"#))

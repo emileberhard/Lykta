@@ -310,10 +310,10 @@ actor Store {
             throw APIError(.invalidRequest, "Starting an activity needs a title and a layout.")
         }
         let currentData = try current.map { try JSONValue(stored: $0.data) }
-        var data = try Self.setting(request.now, in: request.data ?? currentData ?? .object([:]), at: now, field: "now")
+        var data = try Self.changing(currentData, data: request.data, set: request.set, offsets: request.now, at: now, field: "now")
         var kept: [String] = []
         if let current, let currentData, let cursor = request.cursor {
-            (data, kept) = try keeping(data, from: currentData, for: .activity(current.id), on: device, after: cursor)
+            (data, kept) = try keeping(data, from: currentData, for: .activity(current.id), on: device, after: cursor, partial: request.set != nil)
         }
         let prepared = try expanding(layout, on: device) { saved throws(LayoutError) in try PreparedParts(layout, saved: saved, for: .activity) }
         let expandedLayout = prepared.value
@@ -792,8 +792,29 @@ actor Store {
         return actions
     }
 
-    private static func setting(_ offsets: [String: Double]?, in data: JSONValue, at now: Int, field: String) throws(APIError) -> JSONValue {
-        var data = data
+    private static func changing(_ current: JSONValue?, data replacement: JSONValue?, set: [String: JSONValue]?,
+                                 offsets: [String: Double]?, at now: Int, field: String) throws(APIError) -> JSONValue {
+        var data = replacement ?? current ?? .object([:])
+        if let set {
+            guard replacement == nil, !set.isEmpty, current != nil else {
+                throw APIError(.invalidRequest, "Use a nonempty set on an existing activity or widget without data.")
+            }
+            let paths = Set(set.keys).union((offsets ?? [:]).keys)
+            for path in paths {
+                guard (1...256).contains(path.utf8.count), !path.contains("{{"),
+                      !path.split(separator: ".", omittingEmptySubsequences: false).contains("") else {
+                    throw APIError(.invalidRequest, "set: \"\(path)\" is not a data path.")
+                }
+                guard set[path] == nil || offsets?[path] == nil,
+                      !path.indices.contains(where: { path[$0] == "." && paths.contains(String(path[..<$0])) }) else {
+                    throw APIError(.invalidRequest, "set and now overlap at \"\(path)\". Set each value once.")
+                }
+            }
+            for (path, value) in set {
+                do { data = try data.replacing(path, with: value) }
+                catch { throw APIError(.invalidRequest, "set: \(error)") }
+            }
+        }
         for (path, offset) in offsets ?? [:] {
             do { data = try data.setting(path, to: .number(Double(now) + offset)) }
             catch { throw APIError(.invalidRequest, "\(field): \(error)") }
@@ -801,7 +822,7 @@ actor Store {
         return data
     }
 
-    private func keeping(_ data: JSONValue, from current: JSONValue, for target: Action.Target, on device: Device, after cursor: Int64) throws
+    private func keeping(_ data: JSONValue, from current: JSONValue, for target: Action.Target, on device: Device, after cursor: Int64, partial: Bool) throws
         -> (JSONValue, [String]) {
         let (column, id) = switch target {
         case let .activity(id): ("activity_id", id)
@@ -812,6 +833,9 @@ actor Store {
             """, device.id, cursor, id)
         let decoder = JSONDecoder()
         let paths = Set(try rows.flatMap { try decoder.decode([String].self, from: Data($0.string("paths").utf8)) })
+        if partial, let path = paths.first(where: { (try? current.value(at: $0)) != nil && (try? data.value(at: $0)) == nil }) {
+            throw APIError(.conflict, "A later press changed \"\(path)\". Read it again before replacing its parent.")
+        }
         let merged = data.keeping(paths, from: current)
         let kept = paths.filter { path in
             guard let incoming = try? data.value(at: path), let stored = try? current.value(at: path) else { return false }
@@ -1317,12 +1341,6 @@ extension Store {
     func putWidget(_ device: Device, name: Name, request: WidgetRequest, now: Int) throws -> (id: UUID, created: Bool) {
         let (id, created, changed) = try db.transaction {
             let current = try widget(device, name: name)
-            if let expected = request.ifRevision, expected != current?.revision {
-                throw APIError(.conflict, "The widget is no longer at revision \(expected). Read it again, then send your change.")
-            }
-            if current == nil, try count(db.query("SELECT count(*) AS n FROM widgets WHERE device_id = ?", device.id)) >= Self.maximumWidgets {
-                throw APIError(.tooManyWidgets, "Delete a widget before creating another; the limit is \(Self.maximumWidgets).")
-            }
             let (title, layout, data, content, requirement, kept) = try widgetContent(device, current: current, request: request, now: now)
             let staleAfter = request.staleAfter ?? current?.staleAfter
             let id = current?.id ?? UUID()
@@ -1359,13 +1377,19 @@ extension Store {
 
     private func widgetContent(_ device: Device, current: Widget?, request: WidgetRequest, now: Int) throws
         -> (title: String, layout: JSONValue, data: JSONValue, content: JSONValue, requirement: Layout.Requirement, kept: [String]) {
+        if let expected = request.ifRevision, expected != current?.revision {
+            throw APIError(.conflict, "The widget is no longer at revision \(expected). Read it again, then send your change.")
+        }
+        if current == nil, try count(db.query("SELECT count(*) AS n FROM widgets WHERE device_id = ?", device.id)) >= Self.maximumWidgets {
+            throw APIError(.tooManyWidgets, "Delete a widget before creating another; the limit is \(Self.maximumWidgets).")
+        }
         guard let title = request.title ?? current?.title, let template = request.layout ?? current?.layout else {
             throw APIError(.invalidRequest, "Creating a widget needs a title and a layout.")
         }
-        var data = try Self.setting(request.now, in: request.data ?? current?.data ?? .object([:]), at: now, field: "$.now")
+        var data = try Self.changing(current?.data, data: request.data, set: request.set, offsets: request.now, at: now, field: "$.now")
         var kept: [String] = []
         if let current, let cursor = request.cursor {
-            (data, kept) = try keeping(data, from: current.data, for: .widget(current.id), on: device, after: cursor)
+            (data, kept) = try keeping(data, from: current.data, for: .widget(current.id), on: device, after: cursor, partial: request.set != nil)
         }
         let prepared = try expanding(template, on: device) { saved throws(LayoutError) in try PreparedParts(template, saved: saved, for: .widget) }
         let (layout, content, requirement) = try Self.admitWidget(prepared, data: data, on: device)

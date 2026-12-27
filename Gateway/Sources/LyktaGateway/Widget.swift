@@ -5,13 +5,14 @@ struct WidgetRequest: Decodable, Sendable {
     let title: String?
     let layout: JSONValue?
     let data: JSONValue?
+    let set: [String: JSONValue]?
     let now: [String: Double]?
     let ifRevision: Int?
     let cursor: Int64?
     let staleAfter: Int?
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case title, layout, data, now, ifRevision, staleAfter, cursor
+        case title, layout, data, set, now, ifRevision, staleAfter, cursor
     }
 
     init(from decoder: any Decoder) throws {
@@ -23,6 +24,7 @@ struct WidgetRequest: Decodable, Sendable {
         title = try fields.decodeIfPresent(String.self, forKey: WidgetKey(stringValue: "title"))
         layout = try fields.decodeIfPresent(JSONValue.self, forKey: WidgetKey(stringValue: "layout"))
         data = try fields.decodeIfPresent(JSONValue.self, forKey: WidgetKey(stringValue: "data"))
+        set = try fields.decodeIfPresent([String: JSONValue].self, forKey: WidgetKey(stringValue: "set"))
         now = try fields.decodeIfPresent([String: Double].self, forKey: WidgetKey(stringValue: "now"))
         ifRevision = try fields.decodeIfPresent(Int.self, forKey: WidgetKey(stringValue: "ifRevision"))
         cursor = try fields.decodeIfPresent(Int64.self, forKey: WidgetKey(stringValue: "cursor"))

@@ -86,6 +86,11 @@ repeats `node` once per entry of a data list, reading the entry as
 {"vstack": [{"each": "steps", "as": "step", "do": {"text": "{{step.name}}"}}], "alignment": "leading"}
 ```
 
+Compare two values in an `if` with
+`"if": {"equals": ["{{step.id}}", "{{selected}}"]}`. Strings, numbers,
+booleans and null compare by value and type, so `1` differs from `"1"`.
+The gateway fills the condition to a boolean before the phone sees it.
+
 A path segment in brackets reads its index or key from the data:
 `{{steps[step].text}}` with `"step": 2` reads `steps.2.text`, from a list or an
 object with the key `"2"`. Together with buttons that change `step`, this pages

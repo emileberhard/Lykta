@@ -217,6 +217,59 @@ struct GatewayTests {
         #expect(error.code == .invalidRequest)
     }
 
+    @Test(arguments: [false, true])
+    func repeatedPickersWriteStableIdsAndKeepNewerPresses(widget: Bool) async throws {
+        let path = widget ? "/v1/widgets/choice" : "/v1/activities/choice"
+        let label: JSONValue = [
+            "if": ["equals": .array(["{{item}}", "{{pick.id}}"])], "then": "YES", "else": "NO",
+            "modifiers": .array([["frame": ["width": .number(48), "height": .number(36)]]]),
+        ]
+        let row: JSONValue = ["button": "{{item}}", "label": label, "set": ["pick.id": "{{item}}"]]
+        let picker: JSONValue = ["hstack": .array([["each": "items", "as": "item", "do": row]])]
+        let layout = try widget ? JSONValue.object(["systemSmall": picker]) : Self.layout(picker).setting("background", to: "black")
+        let data: JSONValue = ["items": .array(["a", "b"]), "pick": ["id": "a"], "note": "old"]
+        let start = try await send("PUT", path, body: ["title": "Choices", "layout": layout, "data": data])
+        let started: Identified = try start.decoded()
+        if !widget {
+            try await deliver(at: now)
+            let content = try Self.contentState(#require(push.layouts.last))
+            #expect(content.layout?.lockScreen.pressedButtons == ["b"])
+        }
+        let tap = await act(Action(id: UUID(), target: widget ? .widget(started.id) : .activity(started.id), input: .button("b")))
+        #expect(tap.status == (widget ? 204 : 200))
+        let patch: JSONValue = ["set": ["pick.id": "a", "note": .null, "items": .array(["b", "a"])], "cursor": .number(0)]
+        #expect(try await send("PUT", path, body: patch.setting("ifRevision", to: .number(1))).status == 409)
+        #expect(try await send("PUT", path, body: ["set": ["pick": .null], "cursor": .number(0)]).status == 409)
+        let updated: Detail = try await send("PUT", path, body: patch).decoded()
+        #expect(updated.revision == 3)
+        #expect(try updated.data.value(at: "pick.id") == "b")
+        #expect(try updated.data.value(at: "note") == .null)
+        let shown = try layout.filled(with: updated.data, for: widget ? .widget : .activity)
+        let rows = try shown.value(at: widget ? "systemSmall.hstack" : "lockScreen.hstack")
+        #expect(try rows.value(at: "0.label.if") == .bool(true))
+        #expect(try rows.value(at: "1.label.if") == .bool(false))
+        let same: Detail = try await send("PUT", path, body: patch).decoded()
+        #expect(same.revision == 3)
+        let acknowledged: Detail = try await send("PUT", path, body: patch.setting("cursor", to: .number(1))).decoded()
+        #expect(try acknowledged.data.value(at: "pick.id") == "a")
+    }
+
+    @Test(arguments: [false, true])
+    func invalidPartialUpdatesAreAtomic(widget: Bool) async throws {
+        let path = widget ? "/v1/widgets/counter" : "/v1/activities/counter"
+        _ = try await send("PUT", path, body: widget ? Self.widgetCounter : Self.buttonCounter)
+        let rejected: [JSONValue] = [
+            ["set": [:]], ["set": ["count": .number(3)], "data": ["count": .number(4)]],
+            ["set": ["count": .number(3), "missing": .null]], ["set": ["count..a": .null]],
+            ["set": ["count": .number(3)], "now": ["count": .number(1)]],
+            ["set": ["count": .number(3), "count.a": .number(1)]],
+        ]
+        for body in rejected { #expect(try await send("PUT", path, body: body).status == 400) }
+        let original: Detail = try await send("GET", path).decoded()
+        #expect(original.revision == 1)
+        #expect(try original.data.value(at: "count") == .number(0))
+    }
+
     @Test func aBlockedStoreDoesNotExtendAnEmptyActionWait() async throws {
         func stall(_ store: isolated Store) {
             Thread.sleep(forTimeInterval: 1.6)

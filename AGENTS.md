@@ -81,6 +81,10 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   its 64-entry limit remove cached content. Widget reports apply in the order
   of a `sequence` the app and extension share under that lock, and only
   fetched content the phone can draw counts as `fetched`.
+- Template equality resolves to an ordinary boolean `if` during filling,
+  including for press results. Never send the comparison to a phone.
+  A partial PUT's `set` replaces existing data paths before cursor merging.
+  Reject a patch that removes a path protected by a later tap.
 - The app bundles the skill's `examples` folder, and its gallery draws and
   sends exactly those files, so every example must render in the app built
   from the same commit. A notification example names its media files, kept

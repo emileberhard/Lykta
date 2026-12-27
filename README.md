@@ -43,7 +43,9 @@ activity, the gateway validates the layout with the same Swift code the widget
 renders it with, then starts it through APNs and updates it over a broadcast
 channel. A control updates the activity from the gateway's answer to the tap
 before the push arrives, and an agent's `cursor` keeps what the user tapped
-since the actions its data includes. Timers and progress run on the phone,
+since the actions its data includes. A picker compares each option's ID
+with one selected value. A partial PUT can change a single data path with
+`set` without rewriting the other options. Timers and progress run on the phone,
 so agents only send changes. Widgets reload when the gateway sends a contentless widget push, at most every
 20 minutes, or when the app opens, and then fetch their content from the gateway with a credential
 that can only read them. Notifications go out as alert pushes, and the app's notification extension

@@ -88,7 +88,11 @@ be reached. It needs a layout that holds still:
   old Lock Screen value.
 - Keep the same controls. Mark a picked option with colors from the data, as
   [living-room](../examples/living-room.json) does, instead of swapping it
-  with `if`. For on and off, use one button that swaps two opposite values, as
+  with `if`. In an `each` picker use `"button": "{{item.id}}"` and
+  `"set": {"selected": "{{item.id}}"}`. Keep that button and put
+  `"if": {"equals": ["{{item.id}}", "{{selected}}"]}` in its fixed-size
+  label. Use unique, stable button names so reordering keeps the selection.
+  For on and off, use one button that swaps two opposite values, as
   below, or a `toggle`, whose own switch answers at the touch while everything
   else it changes waits.
 - Place controls side by side. A button that a `zstack`, `overlay`, `offset`,

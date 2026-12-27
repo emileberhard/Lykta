@@ -212,6 +212,7 @@ from `a-z`, `0-9`, `-`, `_` and `.`.
 | `title` | Required to start; up to 120 characters. Used for alerts and when the phone cannot render the layout. |
 | `layout` | Required to start. See [the layout reference](references/layout.md). |
 | `data` | Values for `{{path}}` placeholders in the layout. Replaces the previous data. |
+| `set` | Replace existing data paths, e.g. `{"stats.total": 4}`. Omit `data`. Paths cannot overlap each other or `now`. Null sets a value. To remove keys send the whole `data` object. |
 | `now` | `{"path": seconds}` sets each data path to the time the gateway receives the PUT, in Unix seconds, plus the seconds, such as `{"started": 0, "ends": 1500}` for a timer that ends in 25 minutes. Missing paths are created. |
 | `alert` | `{"title", "body", "sound": true}` lights up the screen and expands the Dynamic Island. Only `body` is required; up to 200 characters. Use it for moments that need attention. |
 | `staleAfter` | Seconds until the phone marks the activity as out of date. Each PUT renews it. |
@@ -309,7 +310,9 @@ press counts for the button with that name that the activity or widget shows
 when the press arrives, so name buttons for what they do, such as
 `approve-deploy-42` rather than `yes`.
 
-The user can tap again while you work. When you send `data` after reading
+The user can tap again while you work. With `cursor`, a `set` that would
+remove a path changed by a later tap fails with 409. Read again before replacing
+that path. When you send `data` or `set` after reading
 presses, add `"cursor"` with the `seq` of the newest press your values
 account for, such as `"cursor": 41`. For every path a later press changed,
 the gateway then keeps its own value instead of yours, and the PUT prints the
