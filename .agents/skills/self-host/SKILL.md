@@ -93,7 +93,9 @@ deploy/mac-render/install
 ```
 
 The worker runs from its own checkout of the release the gateway reports and
-follows the gateway to each new release by itself. Without a worker, agents look at the phone instead.
+follows the gateway to each new release by itself. Keep that checkout’s
+`.local` build directory private. The renderer stages the project there,
+including `iOS/Config/Local.xcconfig` if present. Without a worker, agents look at the phone instead.
 
 ## App
 

@@ -308,7 +308,8 @@ its shape needs, and build a symmetric mark from one part repeated with
   under the lowest region. Past 160 points the phone shrinks text that can
   shrink, drops lines of wrapping text and cuts off the rest; `lykta render`
   shows it and warns. Add `fixedSize: "vertical"` to text that must keep its
-  second line.
+  second line. In a full-width bottom row, inset the text from both ends
+  with horizontal padding to clear the rounded lower corners.
 - When `{"if": "limitedWidth"}` holds, as in landscape, each compact side and
   the minimal get a 28-point circle: show a symbol, a short number or a ring.
 - Size a circular `progress` with a `frame`, such as 24 points in `minimal`.

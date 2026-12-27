@@ -74,9 +74,12 @@ Look at the image, fix what you see and render again, then send the PUT. A
 warning names a presentation too tall for the phone, such as a Lock Screen
 taller than 160 points, which the phone shrinks or cuts off as the image
 shows, or one that draws nothing, or buttons whose
-[results wait](#buttons-and-toggles) and how to show them at the touch. Text in the image runs up to 4 % wider than
-on the phone, so text that fits there fits the phone, and its lines differ in
-height by up to a point.
+[results wait](#buttons-and-toggles) and how to show them at the touch.
+Lock Screen widget previews use small iPhone slots and warn about overflow.
+Check the edges of circles and the lower corners of the expanded island.
+The Mac uses its own locale and draws exact background tints. The phone can
+lighten them. Text can run up to 4 % wider on the Mac and its lines differ
+in height by up to a point.
 Renders never reach the phone or spend its start budget. They are drawn on a
 Mac the gateway's operator runs, so a render takes a few seconds.
 `render_unavailable` means that renderer is missing or busy, and its message

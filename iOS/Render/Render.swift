@@ -139,8 +139,15 @@ final class RenderController: UIViewController {
             }
             return presentations.compactMap { presentation in
                 guard let family = presentation.family, layout.presentations[family] != nil else { return nil }
-                return Shot(input: input.name, presentation: presentation, overflow: nil,
-                            host: Self.host(WidgetPreview(layout: layout, family: family).fixedSize(), in: style))
+                let preview = WidgetPreview(layout: layout, family: family)
+                var overflow: CGFloat?
+                if family.isAccessory {
+                    let content = Self.host(preview.accessory.fixedSize(horizontal: false, vertical: true), in: style)
+                    let size = content.view.sizeThatFits(family.size)
+                    overflow = max(size.width - family.size.width, size.height - family.size.height, 0)
+                }
+                return Shot(input: input.name, presentation: presentation, overflow: overflow,
+                            host: Self.host(preview.fixedSize(), in: style))
             }
         case let .notification(sender, body, avatar, image):
             let source: NotificationAvatar.Source

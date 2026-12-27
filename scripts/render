@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import argparse
 import base64
-import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -20,9 +19,10 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STAGE = ROOT / ".local" / "render"
+XCODE_ROOT = ROOT / ".local" / "xcode-preview"
+STAGE = XCODE_ROOT / ".local" / "render"
 OUTPUT = ROOT / ".local" / "renders"
-PROJECT = ROOT / "iOS" / "Lykta.xcodeproj"
+PROJECT = Path("iOS/Lykta.xcodeproj")
 PREVIEW = "Widgets/RenderPreviews.swift"
 DEADLINE = 360
 PRESENTATIONS = {
@@ -51,6 +51,7 @@ APPS = ENGINE / "apps"
 BUILD = ROOT / ".local" / "render-build"
 ENGINE_INPUTS = ["Core/Package.swift", "Core/Sources", "iOS/Avatars/Initials.swift", "iOS/Config",
                  "iOS/Lykta.xcodeproj", "iOS/Previews", "iOS/Render", "iOS/Rendering"]
+XCODE_INPUTS = ["Core/Package.swift", "Core/Sources", "Core/Tests", "iOS", "Gateway/Sources/LyktaGateway/Skill/examples"]
 ENGINE_IDLE = 600
 ENGINE_DEADLINE = 300
 ENGINE_START = 30
@@ -77,9 +78,13 @@ class Xcode:
         self.identifier = 0
         self.closed = False
         threading.Thread(target=self.read, daemon=True).start()
-        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                    "clientInfo": {"name": "lykta-render", "version": "1"}})
-        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        try:
+            self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                        "clientInfo": {"name": "lykta-render", "version": "1"}})
+            self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except BaseException:
+            self.close()
+            raise
 
     def send(self, message):
         with self.lock:
@@ -135,6 +140,11 @@ class Xcode:
 
     def close(self):
         self.process.terminate()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
 
 
 def load(arguments):
@@ -188,10 +198,31 @@ def notification(body, folder, name):
     return entry
 
 
+def preview_devices():
+    listing = json.loads(run("xcrun", "simctl", "--set", "previews", "list", "devices", "--json"))
+    return {device["udid"] for devices in listing["devices"].values() for device in devices if device["state"] != "Shutdown"}
+
+
+@contextlib.contextmanager
 def workspace(xcode):
-    listing = xcode.call("XcodeListWorkspaces", {})["message"]
-    match = re.search(r"workspaceIdentifier: (\S+), workspacePath: " + re.escape(str(PROJECT)) + r"$", listing, re.MULTILINE)
-    identifier = match.group(1) if match else xcode.call("XcodeOpenWorkspace", {"path": str(PROJECT)})["workspaceIdentifier"]
+    active = preview_devices()
+    identifier = xcode.call("XcodeOpenWorkspace", {"path": str(XCODE_ROOT / PROJECT)})["workspaceIdentifier"]
+    try:
+        select_iphone(xcode, identifier)
+        build = xcode.call("BuildProject", {"workspaceIdentifier": identifier})
+        if build["errors"]:
+            raise RenderError("\n".join(error["message"] for error in build["errors"]))
+        yield identifier
+    finally:
+        try:
+            xcode.call("XcodeCloseWorkspace", {"workspaceIdentifier": identifier}, timeout=30)
+        finally:
+            used = {receipt.stem for receipt in STAGE.glob("*.simulator")}
+            for device in (used - active) & preview_devices():
+                run("xcrun", "simctl", "--set", "previews", "shutdown", device, timeout=30)
+
+
+def select_iphone(xcode, identifier):
     destinations = xcode.call("XcodeListRunDestinations", {"workspaceIdentifier": identifier})
     active = next((d for d in destinations["destinations"] if d["isActive"]), None)
     if not (active and active["isSimulator"] and "iPhone" in active["displayTitle"]):
@@ -199,7 +230,6 @@ def workspace(xcode):
         if iphone is None:
             raise RenderError("no iPhone simulator is available as a run destination")
         xcode.call("XcodeSwitchRunDestination", {"workspaceIdentifier": identifier, "displayTitle": iphone["displayTitle"]})
-    return identifier
 
 
 def shows(presentation, kind, layout):
@@ -228,6 +258,8 @@ def render(xcode, identifier, index, presentation, dark, target):
         arguments["timeout"] = min(300, remaining)
         try:
             result = xcode.call("RenderPreview", arguments, timeout=remaining)
+            if result.get("errors"):
+                raise RenderError("; ".join(error["message"] for error in result["errors"]))
         except RenderError as error:
             if "PreviewBlockedReason" in str(error):
                 time.sleep(2)
@@ -236,6 +268,8 @@ def render(xcode, identifier, index, presentation, dark, target):
                 launches += 1
                 continue
             raise
+        if not result.get("snapshot"):
+            raise RenderError("Xcode returned no preview image")
         shutil.move(result["snapshot"]["path"], target)
         if lock_screen:
             crop_to_clock(target)
@@ -244,10 +278,9 @@ def render(xcode, identifier, index, presentation, dark, target):
 
 
 def crop_to_clock(image):
-    sizes = subprocess.run(["sips", "-g", "pixelHeight", "-g", "pixelWidth", str(image)], capture_output=True, text=True, check=True).stdout
+    sizes = run("sips", "-g", "pixelHeight", "-g", "pixelWidth", image, timeout=30)
     height, width = (int(re.search(rf"{key}: (\d+)", sizes).group(1)) for key in ("pixelHeight", "pixelWidth"))
-    subprocess.run(["sips", "--cropToHeightWidth", str(height * 2 // 5), str(width), "--cropOffset", "1", "0", str(image)],
-                   check=True, stdout=subprocess.DEVNULL)
+    run("sips", "--cropToHeightWidth", height * 2 // 5, width, "--cropOffset", "1", "0", image, timeout=30)
 
 
 def summary(message):
@@ -267,26 +300,31 @@ def xcode_renders(bodies, presentations, dark, output):
         index = sum(1 for _, other in staged if other == kind)
         staged.append((index, kind))
         (STAGE / f"{kind}-{index:03d}-{name}.json").write_text(json.dumps(body))
-    print("Xcode can show the previous build after a source edit. Check the change before trusting the preview.", file=sys.stderr)
-    xcode = Xcode()
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)
-    try:
-        identifier = workspace(xcode)
-        jobs = {(name, index, presentation): output / f"{name}-{presentation}.png"
+    sources = saved_sources(XCODE_INPUTS)
+    stage_sources(sources, XCODE_ROOT)
+    failures = {}
+    rendered = []
+    with tempfile.TemporaryDirectory(dir=output) as temporary:
+        jobs = {(name, index, presentation): Path(temporary) / f"{name}-{presentation}.png"
                 for presentation in presentations
                 for (name, kind, body), (index, _) in zip(bodies, staged) if shows(presentation, kind, body["layout"])}
-        failures = {}
-        futures = {pool.submit(render, xcode, identifier, index, presentation, dark, target): target
-                   for (_, index, presentation), target in jobs.items()}
-        for future in concurrent.futures.as_completed(futures):
-            if future.exception():
-                failures.setdefault(summary(str(future.exception())), []).append(futures[future].stem)
-    finally:
-        xcode.close()
-        pool.shutdown(cancel_futures=True)
-    reports = [(name, STAGE / f"{kind}-{index:03d}-{name}.error") for (name, kind, _), (index, _) in zip(bodies, staged)]
-    errors = [{"input": name, "error": report.read_text()} for name, report in reports if report.exists()]
-    rendered = [(name, target) for (name, _, _), target in jobs.items() if target.exists()]
+        with contextlib.closing(Xcode()) as xcode, workspace(xcode) as identifier:
+            for (name, index, presentation), target in jobs.items():
+                try:
+                    render(xcode, identifier, index, presentation, dark, target)
+                except RenderError as error:
+                    failures.setdefault(summary(str(error)), []).append(target.stem)
+                else:
+                    rendered.append((name, target))
+        if sources != saved_sources(XCODE_INPUTS):
+            raise RenderError("preview inputs changed during capture; render again with the saved sources")
+        reports = [(name, STAGE / f"{kind}-{index:03d}-{name}.error") for (name, kind, _), (index, _) in zip(bodies, staged)]
+        errors = [{"input": name, "error": report.read_text()} for name, report in reports if report.exists()]
+        captured = {name for name, _ in rendered}
+        for name, report in reports:
+            if name in captured and not report.exists() and not report.with_suffix(".loaded").exists():
+                raise RenderError(f"Xcode did not read the staged input for {name}; discarding a possibly stale preview")
+        rendered = [(name, target.rename(output / target.name)) for name, target in rendered]
     return rendered, errors, [{"error": error, "renders": sorted(names)} for error, names in failures.items()], []
 
 
@@ -307,9 +345,16 @@ def outcome(answer, output):
     if blank := [f"{entry['input']}-{entry['presentation']}" for entry in answer["blank"]]:
         failures.append({"error": "these presentations draw nothing", "renders": blank})
     fates = {"lock": "cuts off its top and bottom", "expanded": "shrinks what it can and cuts off the rest at the bottom"}
-    tall = [f"{entry['input']} {entry['presentation']}: the content is {entry['overflow']:.0f} points too tall, and the phone "
-            f"{fates[entry['presentation']]}, as the image shows"
-            for entry in answer["renders"] if entry.get("overflow", 0) > 0.5]
+    tall = []
+    for entry in answer["renders"]:
+        if entry.get("overflow", 0) <= 0.5:
+            continue
+        presentation = entry["presentation"]
+        label = f"{entry['input']} {presentation}: the content"
+        if presentation in fates:
+            tall.append(f"{label} is {entry['overflow']:.0f} points too tall, and the phone {fates[presentation]}, as the image shows")
+        else:
+            tall.append(f"{label} exceeds the smaller Lock Screen slot by {entry['overflow']:.0f} points and may clip")
     return rendered, answer["layoutErrors"], failures, tall
 
 
@@ -317,7 +362,8 @@ def engine_renders(bodies, presentations, dark, output):
     xcode_only = [p for p in presentations if p not in ENGINE_PRESENTATIONS]
     if xcode_only:
         raise RenderError(f"{', '.join(xcode_only)} render only through Xcode's previews; add --xcode")
-    jobs = JOBS / engine_app()
+    key = engine_app()
+    jobs = JOBS / key
     jobs.mkdir(parents=True, exist_ok=True)
     start_supervisor()
     name = f"{time.time_ns()}-{os.getpid()}"
@@ -347,6 +393,8 @@ def engine_renders(bodies, presentations, dark, output):
         result.unlink(missing_ok=True)
     if "error" in answer:
         raise RenderError(answer["error"])
+    if engine_key(saved_sources(ENGINE_INPUTS)) != key:
+        raise RenderError("renderer inputs changed during capture; render again with the saved sources")
     return outcome(answer, output)
 
 
@@ -371,19 +419,41 @@ def locked(path, blocking=True):
         yield True
 
 
-def engine_key():
-    files = run("git", "-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *ENGINE_INPUTS).split("\0")
-    digest = hashlib.sha256()
+def saved_sources(inputs):
+    files = run("git", "-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *inputs).split("\0")
+    files.append("iOS/Config/Local.xcconfig")
+    return {name: (ROOT / name).read_bytes() for name in sorted(files) if name and (ROOT / name).is_file()}
+
+
+def stage_sources(sources, directory):
+    for tree in ("Core", "iOS", "Gateway"):
+        for folder, _, files in os.walk(directory / tree, topdown=False):
+            for name in files:
+                path = Path(folder) / name
+                if str(path.relative_to(directory)) not in sources:
+                    path.unlink()
+            if not any(Path(folder).iterdir()):
+                Path(folder).rmdir()
+    for name, data in sources.items():
+        path = directory / name
+        if not path.exists() or path.read_bytes() != data:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as staged:
+                staged.write(data)
+            Path(staged.name).replace(path)
+
+
+def engine_key(sources):
+    digest = hashlib.sha256(b"staged\0")
     digest.update(run("xcodebuild", "-version").encode() + b"\0")
-    for name in sorted(filter(None, files)):
-        path = ROOT / name
-        if path.is_file():
-            digest.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    for name, data in sources.items():
+        digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
     return digest.hexdigest()[:20]
 
 
 def engine_app():
-    key = engine_key()
+    sources = saved_sources(ENGINE_INPUTS)
+    key = engine_key(sources)
     app = APPS / key
     if app.exists():
         os.utime(app)
@@ -393,14 +463,16 @@ def engine_app():
         if app.exists():
             return key
         print("Building the renderer for this checkout", file=sys.stderr)
-        run("xcodebuild", "-quiet", "-project", PROJECT, "-scheme", "LyktaRender", "-configuration", "Debug",
+        project = BUILD / "sources"
+        stage_sources(sources, project)
+        run("xcodebuild", "-quiet", "-project", project / PROJECT, "-scheme", "LyktaRender", "-configuration", "Debug",
             "-destination", "platform=macOS,variant=Mac Catalyst", "-derivedDataPath", BUILD,
             "-disableAutomaticPackageResolution", "-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates",
             "LYKTA_GATEWAY_HOST=", "build", timeout=1800)
         with tempfile.TemporaryDirectory(prefix=".", dir=APPS) as staging:
             shutil.copytree(BUILD / "Build" / "Products" / "Debug-maccatalyst" / "LyktaRender.app", Path(staging) / key / "LyktaRender.app",
                             symlinks=True)
-            if engine_key() != key:
+            if engine_key(saved_sources(ENGINE_INPUTS)) != key:
                 raise RenderError("renderer inputs changed during the build; render again with the saved sources")
             (Path(staging) / key).rename(app)
     return key

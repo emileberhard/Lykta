@@ -32,6 +32,10 @@ struct RenderTests {
         #expect(await queue.claim(for: old) == nil)
         let job = try #require(await queue.claim(for: current))
         #expect(job.id == id)
+        #expect(await work("GET", "/v1/render/jobs").status == 204)
+        #expect(await work("PUT", "/v1/render/jobs/\(id)", ["image": "AQID"]).status == 204)
+        let reply = try #require(await queue.outcome(of: id))
+        #expect(try reply.get().id == id)
     }
 
     @Test func refusesToRenderWhileNoRendererPolls() async throws {

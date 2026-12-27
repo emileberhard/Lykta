@@ -8,17 +8,22 @@ struct WidgetPreview: View {
     let layout: WidgetLayout
     let family: WidgetLayout.Family
 
+    var accessory: some View {
+        Root(node: layout.presentations[family], target: nil, isStale: false)
+            .foregroundStyle(.white)
+            .grayscale(1)
+            .environment(\.colorScheme, .dark)
+            .environment(\.widgetRenderingMode, .vibrant)
+            .dynamicTypeSize(LockScreenCard.textSizes)
+    }
+
     var body: some View {
         if family.isAccessory {
-            WidgetView(layout: layout, family: family, widget: nil, isStale: false)
+            accessory
                 .frame(width: family.size.width, height: family.size.height)
-                .foregroundStyle(.white)
-                .grayscale(1)
+                .clipShape(family == .accessoryCircular ? AnyShape(Circle()) : AnyShape(Rectangle()))
                 .padding(12)
                 .background(LinearGradient(colors: [.indigo, .black], startPoint: .top, endPoint: .bottom), in: Self.shape)
-                .environment(\.colorScheme, .dark)
-                .environment(\.widgetRenderingMode, .vibrant)
-                .dynamicTypeSize(LockScreenCard.textSizes)
         } else {
             WidgetView(layout: layout, family: family, widget: nil, isStale: false)
                 .padding(16)
@@ -36,9 +41,9 @@ extension WidgetLayout.Family {
         case .systemSmall: CGSize(width: 170, height: 170)
         case .systemMedium: CGSize(width: 364, height: 170)
         case .systemLarge: CGSize(width: 364, height: 382)
-        case .accessoryCircular: CGSize(width: 76, height: 76)
-        case .accessoryRectangular: CGSize(width: 172, height: 76)
-        case .accessoryInline: CGSize(width: 234, height: 26)
+        case .accessoryCircular: CGSize(width: 68, height: 68)
+        case .accessoryRectangular: CGSize(width: 153, height: 68)
+        case .accessoryInline: CGSize(width: 225, height: 26)
         }
     }
 }

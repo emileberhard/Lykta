@@ -89,9 +89,14 @@ between them with `parts`.
 | `systemSmall` | 170 × 170 (155 × 155) | The one value that matters, large, with a short label |
 | `systemMedium` | 364 × 170 (329 × 155) | That value with context beside it, such as a chart of the week or a short list |
 | `systemLarge` | 364 × 382 (329 × 345) | A dashboard: the value, a chart and a few rows |
-| `accessoryCircular` | 76 × 76 (72 × 72) | A gauge or a symbol with a number of up to four characters |
-| `accessoryRectangular` | 172 × 76 (160 × 72) | A headline with two short lines or a small chart |
+| `accessoryCircular` | 76 × 76 (68 × 68) | A gauge or a symbol with a number of up to four characters |
+| `accessoryRectangular` | 172 × 76 (153 × 68) | A headline with two short lines or a small chart |
 | `accessoryInline` | One line, about 20 characters | A symbol and a short phrase |
+
+The preview clips Lock Screen widgets to the smaller sizes above, with a
+circle for circular widgets and 225 × 26 for inline. It warns when the
+content needs more space before clipping. Check the corners and leave room
+for margins, text changes and the phone’s locale even without a warning.
 
 The system adds margins of about 16 points around the Home Screen families, so
 their roots need no padding. People read widgets from across the room: keep

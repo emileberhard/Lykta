@@ -239,7 +239,15 @@ reads one line of PNGs per request from its standard output, and the app orders
 its window out so nothing appears on screen. It captures with `drawHierarchy`,
 because ImageRenderer draws placeholders for UIKit-backed views such as linear
 progress and switches. `scripts/render` keys the built app by the sources that
-draw it and the Xcode version. For `just render`, a supervisor per checkout
+draw it and the Xcode version. Both backends copy changed bytes to their own
+build directories before compiling. This keeps incremental builds accurate
+even when an edit preserves a file's size and modification time. A change
+during the build or capture fails the request. Xcode builds the staged project
+before capturing one presentation at a time. Its preview code records the
+input it read and the simulator that ran it. The command closes its workspace
+and shuts down only those preview simulators that were idle at entry and
+ran its code.
+For `just render`, a supervisor per checkout
 owns the app's lifetime, so concurrent runs share one app: it draws one request
 at a time, fails a request whose app exits or stalls and restarts it, and stops
 after ten idle minutes, so worktrees leave nothing running.
@@ -247,9 +255,11 @@ A resident simulator drew within a point of Xcode, but Apple licenses the
 simulator only for developing apps, while a Mac app may serve anyone, so the
 gateway can render for agents with the same engine. Catalyst lays out an iPad
 app at 77% and picks the system font's tracking for that smaller size, so text
-runs up to 4% wider than on a phone and can wrap a line earlier, so text that
-fits the render's width fits the phone's; line heights differ by up to a
-point. The engine draws what the gallery draws, not
+runs up to 4% wider than on a phone and can wrap a line earlier, and line heights differ by up to a point. Accessory previews
+use the smallest published iPhone slots and clip to their shapes. The fit
+check measures their content at the slot width before vertical compression.
+The preview uses the Mac's locale. Circular corners, fixed-size containers,
+truncation and device margins still need visual inspection. The engine draws what the gallery draws, not
 the system's containers, so StandBy and the Smart Stack, the lightened Lock
 Screen tints and vibrant accessory widgets remain Xcode's, through `--xcode`.
 

@@ -44,6 +44,9 @@ private enum Staged {
     }
 
     private static func inputs(_ kind: String) -> [URL] {
+        if let id = ProcessInfo.processInfo.environment["SIMULATOR_UDID"] {
+            try? Data().write(to: directory.appending(path: "\(id).simulator"))
+        }
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" && $0.lastPathComponent.hasPrefix("\(kind)-") }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -52,6 +55,7 @@ private enum Staged {
     private static func load(_ url: URL, for surface: Surface) throws -> (title: String, layout: [UInt8]) {
         let input = try JSONDecoder().decode(Input.self, from: Data(contentsOf: url))
         let layout = try input.layout.filled(with: input.data.movingExampleTimes(to: .now), for: surface).json
+        try Data().write(to: url.deletingPathExtension().appendingPathExtension("loaded"))
         try? FileManager.default.removeItem(at: url.deletingPathExtension().appendingPathExtension("error"))
         return (input.title, layout)
     }
