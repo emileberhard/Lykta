@@ -337,7 +337,7 @@ struct WidgetTests {
             _ = try store.putWidget(device, name: name, request: request, now: now)
         }
         let seen = store.changes.generation
-        async let pending = send("PUT", "/v1/widgets/steps?wait=5", ["data": ["steps": "20"]])
+        async let pending = send("PUT", "/v1/widgets/steps?wait=5", ["data": ["steps": "20"]], at: .now)
         try await store.changes.requireChange(since: seen)
         try #require(try await status().revision == 2)
         try await replace(on: store)
@@ -349,7 +349,7 @@ struct WidgetTests {
         let created: Status = try await send("PUT", "/v1/widgets/steps", Self.request).decoded()
         try await report([created.id])
         let seen = store.changes.generation
-        async let response = send("PUT", "/v1/widgets/steps?wait=5", ["data": ["steps": "20"]])
+        async let response = send("PUT", "/v1/widgets/steps?wait=5", ["data": ["steps": "20"]], at: .now)
         try await store.changes.requireChange(since: seen)
         try #require(try await status().revision == 2)
         try await deliver(now)
@@ -455,8 +455,8 @@ struct WidgetTests {
         #expect(try refused.decoded() as Failure == Failure(error: "app_update_required"))
     }
 
-    private func send(_ method: String, _ target: String, _ body: JSONValue? = nil, token: String? = nil) async -> HTTPResponse {
-        await api.handle(HTTPRequest(method: method, target: target, headers: ["authorization": "Bearer \(token ?? credentials.agentToken)"], body: body?.json ?? []), arrival: Double(now))
+    private func send(_ method: String, _ target: String, _ body: JSONValue? = nil, token: String? = nil, at arrival: Date? = nil) async -> HTTPResponse {
+        await api.handle(HTTPRequest(method: method, target: target, headers: ["authorization": "Bearer \(token ?? credentials.agentToken)"], body: body?.json ?? []), arrival: arrival?.timeIntervalSince1970 ?? Double(now))
     }
 
     private func fetch(_ id: UUID, have: Int? = nil, layout: String = Layout.version.description) async -> HTTPResponse {
