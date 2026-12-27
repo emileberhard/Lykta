@@ -217,6 +217,27 @@ struct GatewayTests {
         #expect(error.code == .invalidRequest)
     }
 
+    @Test func aBlockedStoreDoesNotExtendAnEmptyActionWait() async throws {
+        func stall(_ store: isolated Store) {
+            Thread.sleep(forTimeInterval: 1.6)
+        }
+        let activity = try await put("pick", Self.question)
+        let started = ContinuousClock.now
+        async let page = send("GET", "/v1/actions?after=0&wait=1")
+        try await Task.sleep(for: .milliseconds(150))
+        async let blocked: Void = stall(store)
+        try await Task.sleep(for: .milliseconds(150))
+        async let pressed = act(Action(id: UUID(), target: .activity(activity.id), input: .button("retry")))
+        let empty: Actions = try await page.decoded()
+        #expect(started.duration(to: .now) < .milliseconds(1500))
+        #expect(empty.cursor == 0)
+        await blocked
+        let result = await pressed
+        #expect(result.status == 204)
+        let next: Actions = try await send("GET", "/v1/actions?after=\(empty.cursor)").decoded()
+        #expect(next.actions.map(\.button) == ["retry"])
+    }
+
     @Test func startsCoalescesUpdatesAndEnds() async throws {
         try await put("build", Self.start)
         try await deliver(at: now)

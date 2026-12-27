@@ -600,6 +600,10 @@ becomes a long-term API contract once callers rely on it.
 HTTP requests directly, keeping a 250 ms fallback wait for time-based
 eligibility, tap push coalescing and shutdown, so pushes, action long-polls,
 waiting PUTs and previews wake immediately instead of polling fixed intervals.
+An action wait starts its budget before authentication. After its initial
+read it only reenters the store for a committed press before the deadline.
+An empty timeout returns its original cursor even if SQLite is stalled, so
+the next poll still reads a press that commits late.
 The gateway never calls out, because webhooks would need every
 agent to expose an endpoint and would let a layout make the gateway request
 arbitrary URLs. Links open through the app's URL handler, so a layout can

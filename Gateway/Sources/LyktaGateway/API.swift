@@ -145,14 +145,22 @@ struct API: Sendable {
             guard let (activity, press) = try await store.act(device, try Self.decode(request.body), arrival: arrival) else { return .noContent }
             return Self.json(200, try activity.answer(to: press, layoutVersion: device.layoutVersion))
         case ("GET", "v1/actions"):
+            let started = ContinuousClock.now
             let device = try await agent(request)
             let wait = try Self.wait(request)
             let after = try Self.cursor(request, of: "action")
             let cursor = if let after { after } else { try await store.latestAction(device) }
-            var actions: [ActionRecord] = []
-            try await waiting(wait, on: store.action) {
+            let deadline = started + .seconds(wait)
+            var seen = store.action.generation
+            var actions = try await store.actions(device, after: cursor, limit: 100)
+            while actions.isEmpty && !shutdown.isClosing {
+                let remaining = deadline - ContinuousClock.now
+                guard remaining > .zero else { break }
+                try await store.action.wait(since: seen, timeout: min(remaining, .milliseconds(250)))
+                let generation = store.action.generation
+                guard generation != seen, ContinuousClock.now < deadline else { continue }
+                seen = generation
                 actions = try await store.actions(device, after: cursor, limit: 100)
-                return !actions.isEmpty
             }
             return Self.json(200, ActionPage(actions: actions, cursor: actions.last?.seq ?? cursor))
         case ("POST", "v1/device/events"):
