@@ -47,12 +47,13 @@ struct SimulatedPhoneTests {
         #expect(await request("PUT", path, GatewayTests.start).status == 200)
         try await deliverClaimed(store, phone, at: now)
         try await shown(Shown(state: "live", device: "active", layoutReadable: true))
+        let observed = Int(Date().timeIntervalSince1970)
 
         #expect(await request("PUT", path, ["data": ["step": "Build"]]).status == 200)
-        try await deliverClaimed(store, phone, at: now + 1)
+        try await deliverClaimed(store, phone, at: observed + 1)
         #expect(await request("PUT", path, ["data": ["step": "Test"]]).status == 200)
         #expect(await request("DELETE", path).status == 200)
-        try await deliverClaimed(store, phone, at: now + 2)
+        try await deliverClaimed(store, phone, at: observed + 2)
         try await shown(Shown(state: "ended", device: "ended", layoutReadable: true))
 
         let events: Events = try await request("GET", "/v1/events").decoded()
