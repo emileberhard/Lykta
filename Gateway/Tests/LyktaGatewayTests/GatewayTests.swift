@@ -297,21 +297,38 @@ struct GatewayTests {
         try owner.close()
     }
 
-    @Test func aBlockedStoreDoesNotExtendAnEmptyActionWait() async throws {
-        func stall(_ store: isolated Store) {
-            Thread.sleep(forTimeInterval: 1.6)
+    private final class BlockingExecutor: TaskExecutor {
+        private let queue = DispatchQueue(label: "blocked-store")
+
+        func enqueue(_ job: consuming ExecutorJob) {
+            let job = UnownedJob(job)
+            queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
         }
+    }
+
+    @Test func aBlockedStoreDoesNotExtendAnEmptyActionWait() async throws {
+        let blocked = Signal()
+        let release = DispatchSemaphore(value: 0)
+        func stall(_ store: isolated Store) async throws -> Bool {
+            while !store.action.hasWaiters {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            blocked.notify()
+            return release.wait(timeout: .now() + 10) == .success
+        }
+
         let activity = try await put("pick", Self.question)
-        let started = ContinuousClock.now
         async let page = send("GET", "/v1/actions?after=0&wait=1")
-        try await Task.sleep(for: .milliseconds(150))
-        async let blocked: Void = stall(store)
-        try await Task.sleep(for: .milliseconds(150))
+        async let released = withTaskExecutorPreference(BlockingExecutor()) { try await stall(store) }
+        try await blocked.requireChange(since: 0)
         async let pressed = act(Action(id: UUID(), target: .activity(activity.id), input: .button("retry")))
-        let empty: Actions = try await page.decoded()
-        #expect(started.duration(to: .now) < .milliseconds(1500))
+        let response = try await page
+        release.signal()
+        let releasedByResponse = try await released
+        #expect(releasedByResponse)
+        let empty: Actions = try response.decoded()
+        #expect(empty.actions.isEmpty)
         #expect(empty.cursor == 0)
-        await blocked
         let result = await pressed
         #expect(result.status == 204)
         let next: Actions = try await send("GET", "/v1/actions?after=\(empty.cursor)").decoded()

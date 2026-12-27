@@ -13,6 +13,10 @@ final class Signal: Sendable {
         state.withLock(\.generation)
     }
 
+    var hasWaiters: Bool {
+        state.withLock { !$0.waiters.isEmpty }
+    }
+
     func notify() {
         let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
             state.generation &+= 1
