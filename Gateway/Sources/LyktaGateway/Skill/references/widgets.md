@@ -36,11 +36,18 @@ lykta put widgets/steps <<'EOF'
 EOF
 ```
 
-A new widget appears nowhere until the user adds it, so after creating one,
-tell the user to add the Lykta widget in a size it has, on the Home Screen
-(touch and hold, Edit, Add Widget, Lykta) or the Lock Screen (touch and hold,
-Customize, Lock Screen, then the slots below or above the clock), and choose
-its title. `placed` in the status lists the sizes that show it.
+After creating a widget, give the user its exact title and a size it supports.
+It appears only after they add Lykta and choose that title under **Widget**.
+
+- On the Home Screen, touch and hold an empty area, then choose Edit → Add
+  Widget → Lykta. Once placed, touch and hold the widget and tap Edit Widget.
+- On the Lock Screen, touch and hold, choose Customize → Lock Screen and
+  add Lykta. Tap the widget while still customizing.
+- On a Mac showing iPhone widgets, right-click the Lykta widget and choose
+  Edit Lykta. If clicking it asks for unavailable iPhone Mirroring, open
+  the app on the phone. The widget can still display on the Mac.
+
+`placed` lists the sizes in use.
 
 ## How updates arrive
 
@@ -114,9 +121,16 @@ private details out, or mark the nodes that hold them
 `{"privacySensitive": true}`, which the system hides when it hides private
 data, such as on the Lock Screen while the phone is locked.
 
-`link` opens a URL when the user taps the widget, and a `link` node opens its
-own URL for a part of it, in every Home Screen family and
-`accessoryRectangular`.
+Put the destination for a tap outside the controls in `layout.link`. A
+`link` node can open a different URL for part of a Home Screen widget or
+`accessoryRectangular`. Buttons and toggles keep their own actions.
+
+For example, if the user has a shortcut named “Show Route” and wants a tap
+to run it, use its exact name, URL-encoded.
+
+```json
+{"title":"Commute","layout":{"systemSmall":"Train at 08:15","link":"shortcuts://run-shortcut?name=Show%20Route"}}
+```
 
 `lykta render widgets/{name}` draws every family the body has, as the main
 skill's [Preview](../SKILL.md#preview) describes. It draws the Lock Screen

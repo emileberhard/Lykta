@@ -258,6 +258,11 @@ EOF
 
 ## Buttons and toggles
 
+When a tap should open a source, use the item's HTTPS permalink from the
+source app. For an app-specific URL, copy the app's link or use its
+documented format. Put the URL in `layout.link` on
+widgets and activities, or top-level `link` on notifications.
+
 Layouts can hold [links, buttons and toggles](references/controls.md). A
 toggle changes a boolean in the activity's or widget's data on the gateway and
 redraws the activity or reloads the widget, so a checklist works while no agent
@@ -360,6 +365,9 @@ retrying. It returns this phone's newest events, oldest first, from both sides:
 - The phone: `activity.observed`, `activity.content` with `source`, `tap`
   when a tap's answer drew it and `push` otherwise, `activity.state`,
   `app.error`, `app.authorization`, `metrickit.diagnostic`.
+- For links, `app.openLink` reports whether iOS opened the URL (`opened`)
+  and the notification ID when applicable. It omits the URL. A successful
+  open does not confirm which screen the destination app showed.
 - A tap: `activity.action` from the phone and from the gateway and the
   phone's `activity.tapUpdate` share an `action` id. Together they time it:
   the app's age when the tap ran (`processAgeMs`), the request (`requestMs`,
