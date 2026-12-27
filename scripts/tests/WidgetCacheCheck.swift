@@ -60,7 +60,7 @@ struct WidgetCacheCheck {
         guard case .current(let unchanged) = try record(.unchanged) else { fatalError() }
         let restored = try files()
         precondition(unchanged.revision == 4 && restored == initial)
-        let next = WidgetSnapshot(id: id, title: "Next", revision: 5, staleAt: nil, content: .layout(["systemSmall": "Next"]))
+        let next = WidgetSnapshot(id: id, title: "Next", revision: 5, staleAt: nil, content: .layout(.object(["systemSmall": .string("Next")])))
         _ = try record(.snapshot(next))
         let updated = try files()
         let untouched = updated.intersection(initial)
@@ -79,7 +79,7 @@ struct WidgetCacheCheck {
         let emptied = try files()
         precondition(emptied.isEmpty)
         for offset in 0...64 {
-            let widget = WidgetSnapshot(id: UUID(), title: String(offset), revision: 1, staleAt: nil, content: .layout(["systemSmall": "Test"]))
+            let widget = WidgetSnapshot(id: UUID(), title: String(offset), revision: 1, staleAt: nil, content: .layout(.object(["systemSmall": .string("Test")])))
             _ = try WidgetCache.record(.success(.snapshot(widget)), for: widget.id, fetchedWith: credential, at: now + Double(offset))
         }
         let kept = try files()
