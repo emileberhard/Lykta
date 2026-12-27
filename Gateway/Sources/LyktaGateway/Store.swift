@@ -165,11 +165,12 @@ actor Store {
             for observed in report.activities {
                 let gone = [.ended, .dismissed].contains(observed.state)
                 let phase = try db.query("""
-                    UPDATE activities SET last_sent_at = CASE WHEN device_state IS NULL THEN MAX(last_sent_at, ?) ELSE last_sent_at END,
+                    UPDATE activities SET last_sent_at = CASE WHEN (device_state IS NULL OR device_state IN ('pending', 'unknown'))
+                      AND ? IN ('active', 'stale') THEN MAX(last_sent_at, ?) ELSE last_sent_at END,
                       device_state = ?, phase = CASE WHEN ? THEN 'ended' ELSE phase END,
                       ended_at = CASE WHEN ? THEN COALESCE(ended_at, ?) ELSE ended_at END WHERE id = ? AND device_id = ?
                       RETURNING phase
-                    """, now, observed.state, gone, gone, now, observed.id, device.id).first?.text("phase", as: Activity.Phase.init(rawValue:))
+                    """, observed.state, now, observed.state, gone, gone, now, observed.id, device.id).first?.text("phase", as: Activity.Phase.init(rawValue:))
                 if phase == .ended, !gone { tombstones.append(observed.id) }
             }
             let token = Self.describe(report.pushToStartToken, previous: device.pushToken)
@@ -984,7 +985,7 @@ actor Store {
                   OR (a.phase = 'live' AND a.last_sent_at < ?1 AND a.answer_at < ?1 AND (a.alert IS NOT NULL OR a.held_until <= ?1)
                     AND (a.revision > a.sent_revision OR (
                       a.refresh_revision = a.revision AND a.immediate_at <= ?3 AND a.created_at > ?4
-                      AND (a.refresh_from > a.immediate_at OR a.device_state IS NOT NULL)
+                      AND (a.refresh_from > a.immediate_at OR a.device_state IN ('active', 'stale'))
                       AND (a.stale_after IS NULL OR a.refresh_from + a.stale_after > ?1))))
                   OR (a.phase = 'ending' AND a.last_sent_at < ?1 AND a.answer_at < ?1)
                   OR (a.phase = 'ended' AND a.ended_at <= ?1 - 300))
@@ -1122,7 +1123,8 @@ actor Store {
                       last_sent_at = MAX(last_sent_at, ?), sent_revision = ?, error = ? WHERE id = ?
                     """, now, revision, error, id)
             case (.live, .accepted):
-                let refresh = !job.immediate || (job.activity.deviceState == nil && job.priorityReason != .refresh)
+                let unseen = job.activity.deviceState != .active && job.activity.deviceState != .stale
+                let refresh = !job.immediate || (unseen && job.priorityReason != .refresh)
                 try db.run("""
                     UPDATE activities SET delivery = 'accepted', sent_revision = ?, failures = 0, error = NULL,
                       immediate_at = CASE WHEN ? THEN ? ELSE immediate_at END, refresh_from = ?, refresh_revision = ? WHERE id = ?

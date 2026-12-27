@@ -321,6 +321,7 @@ struct GatewayTests {
     @Test func aLateFirstObservationFencesAndRepairsAnEarlyUpdateWithoutRepeatingItsAlert() async throws {
         let started = try await put("build", Self.start)
         try await deliver(at: now)
+        _ = try await report([.init(id: started.id, state: .pending)])
         try await put("build", ["alert": ["body": "Ready"], "staleAfter": .number(100), "relevance": .number(95)])
         try await deliver(at: now + 1)
         try await deliver(at: now + 31)
