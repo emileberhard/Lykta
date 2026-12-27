@@ -83,6 +83,16 @@ struct PressesTests {
         #expect(presses.warnings(showing: presses.count) == [])
     }
 
+    @Test func warnsWhenAnIslandButtonAndItsResultAreInDifferentRegions() throws {
+        let presses = try Self.presses(layout: #"""
+        {"lockScreen":"Test","compactLeading":"a","compactTrailing":"b","minimal":"c",
+         "expanded":{"leading":{"button":"up","label":"+","add":{"n":1}},"bottom":{"gauge":"{{n}}","max":100}}}
+        """#)
+        #expect(presses.count == 0)
+        let warning = try #require(presses.warnings(showing: 0).first)
+        #expect(warning.contains("Button up") && warning.contains("expanded.bottom") && warning.contains("same expanded region"))
+    }
+
     @Test func aResultTheGatewayWouldRefuseIsNotDrawn() throws {
         let presses = try Self.presses(#"{"gauge":"{{n}}","max":100}"#) { _ in "too large" }
         #expect(presses.count == 0)

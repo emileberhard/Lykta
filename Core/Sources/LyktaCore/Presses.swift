@@ -33,6 +33,7 @@ public struct Presses: Sendable {
         }
         var results: [Result] = []
         var late: [String: [Late]] = [:]
+        let islandButtons = Set(layout.regions.filter { $0.path != Layout.lockScreenPath }.flatMap { $0.root?.shown.compactMap(\.buttonName) ?? [] })
         var foreseen = 0
         for (button, effects) in layout.buttons.sorted(by: { $0.key < $1.key }) {
             do {
@@ -47,8 +48,15 @@ public struct Presses: Sendable {
                 let next = try LyktaActivity.ContentState(title: state.title, layout: filled.json)
                 var found: [Result] = []
                 for ((path, old), (_, new)) in zip(layout.regions, next.layout?.regions ?? []) {
-                    let occurrences = old?.shown.count { $0.isButton(button) } ?? 0
-                    guard let old, let new, occurrences > 0 else { continue }
+                    guard let old, let new else { continue }
+                    let occurrences = old.shown.count { $0.buttonName == button }
+                    if occurrences == 0 {
+                        if path != Layout.lockScreenPath, islandButtons.contains(button), old != new,
+                           case .shown = old.change(to: new, at: path) {
+                            late[button, default: []].append(Late(.region, at: path))
+                        }
+                        continue
+                    }
                     let isCovered = path != Layout.lockScreenPath || layout.background?.isOpaque == true && layout.background == next.layout?.background
                     switch old.change(to: new, at: path) {
                     case .none: break
@@ -119,7 +127,7 @@ struct Patch: Sendable {
 
 private struct Late: Hashable, Sendable {
     enum Cause: Hashable, Sendable {
-        case background, moves, controls, stacked, spills, large, crowded, crammed
+        case background, region, moves, controls, stacked, spills, large, crowded, crammed
         case refused(String)
     }
 
@@ -150,6 +158,7 @@ private extension Late.Cause {
         func does(_ verb: String) -> String { paths.count == 1 ? "\(places) \(verb)s" : "\(places) \(verb)" }
         return switch self {
         case .background: "\(late), because only an opaque background that stays the same can cover the old value. Set the layout's background to a fixed color, such as \"#101418\"."
+        case .region: "For \(names), \(does("change")) after the gateway answers. Put the value and button in the same expanded region for feedback at the touch."
         case .moves: "\(late), because \(does("change")) size or place. Give it a frame with width and height, or one line of text a frame with width and lineLimit 1."
         case .controls: "\(late), because \(does("replace")) controls. Keep the same controls there and change only how they look. For on and off, use one button whose set swaps two opposite values, or a toggle."
         case .stacked: "\(late), because another control can lie over \(buttons.count == 1 ? "it" : "them"). Keep controls side by side, without zstack, overlay, offset, scale or negative spacing."
@@ -296,8 +305,8 @@ private extension Node {
         }
     }
 
-    func isButton(_ name: String) -> Bool {
-        if case .button(name, _, _, _) = content { true } else { false }
+    var buttonName: String? {
+        if case let .button(name, _, _, _) = content { name } else { nil }
     }
 
     var control: Control? {

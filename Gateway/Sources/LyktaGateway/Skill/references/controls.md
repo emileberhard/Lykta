@@ -101,7 +101,8 @@ be reached. It needs a layout that holds still:
   charts and gauges beside many buttons, and put a `clip` around `shadow`,
   `offset`, `rotation`, `scale` and `blur`.
 - Show the result in the control's own Dynamic Island region; other regions,
-  and results of `now` and `since`, wait for the update.
+  and results of `now` and `since`, wait for the update. A warning names
+  the other region when an otherwise ready patch would cross that boundary.
 
 A value drawn ahead switches without its `contentTransition`. `lykta render`
 and a PUT with a `layout` list in `warnings` the buttons whose results wait
