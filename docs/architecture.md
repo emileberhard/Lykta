@@ -64,6 +64,13 @@ keeps the bar the system animates. Fixed templates would limit what agents can s
 run downloaded code, and images lose live timers and text quality. A new
 primitive needs an app update; until then the phone shows the activity's title.
 
+A `days` date uses the system's live date range ending at the target, with
+only the day component. The calendar determines how many whole days fit,
+including across daylight saving changes. The range becomes empty at the
+target, so the count cannot start climbing afterwards. A paused countdown
+maps the remaining duration onto SwiftUI's pause offset from the interval
+start. A count-up already uses that offset directly.
+
 **Artwork is SVG drawn natively.** Agents write SVG fluently, so the `svg`
 node takes ordinary markup instead of a new drawing vocabulary. `LyktaCore`
 parses a bounded subset, without external references, scripts or CSS, into

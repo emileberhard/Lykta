@@ -177,6 +177,7 @@ extension Layout {
         "0.19.0": ["notification.link"],
         "0.20.0": ["if.withoutThen"],
         "0.23.0": ["layout.revision", "node.pressed"],
+        "0.25.0": ["Node.Content.DateStyle.days"],
     ].flatMap { version, features in features.map { ($0, Version(version)!) } })
 }
 

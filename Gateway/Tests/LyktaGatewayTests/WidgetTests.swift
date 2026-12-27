@@ -145,6 +145,17 @@ struct WidgetTests {
         #expect(await send("GET", "/v1/device/widgets/\(created.id)?family=systemSmall", token: token).status == 400)
     }
 
+    @Test func wholeDaysStayOffOlderWidgetsAndFetchAfterUpgrade() async throws {
+        let layout: JSONValue = ["systemSmall": ["date": .number(1_793_000_000), "style": "days"]]
+        let created: Status = try await send("PUT", "/v1/widgets/steps", ["title": "Countdown", "layout": layout]).decoded()
+        let old: WidgetSnapshot = try await fetch(created.id, layout: "0.23.0").decoded()
+        #expect(old.content == .requires(Version(0, 25, 0)))
+        #expect(try await status().fetched == nil)
+        let current: WidgetSnapshot = try await fetch(created.id).decoded()
+        #expect(current.content == .layout(layout))
+        #expect(try await status().fetched?.revision == created.revision)
+    }
+
     @Test func anUncertainPushCountsAgainstTheInterval() async throws {
         let created: Status = try await send("PUT", "/v1/widgets/steps", Self.request).decoded()
         try await report([created.id])

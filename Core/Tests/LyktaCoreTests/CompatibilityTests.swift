@@ -11,6 +11,7 @@ struct CompatibilityTests {
         "chart": #"{"chart": [{"line": [1, 2]}]}"#,
         "symbol.value": #"{"symbol": "wifi", "value": 0.5}"#,
         "number": "5",
+        "Node.Content.DateStyle.days": #"{"date": 1793000000, "style": "days"}"#,
         "text.number": #"{"text": 5}"#,
         "if.bool": #"{"if": true, "then": "a"}"#,
         "if.withoutThen": #"{"if": "dark", "else": "a"}"#,

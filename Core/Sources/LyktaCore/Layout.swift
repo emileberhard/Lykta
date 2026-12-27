@@ -283,7 +283,7 @@ extension Node {
         case chart(Chart)
         case accessoryBackground
 
-        public enum DateStyle: String, Choice { case time, date, relative, offset, timer }
+        public enum DateStyle: String, Choice { case time, date, relative, offset, timer, days }
         public enum ProgressStyle: String, Choice { case linear, circular }
         public enum Axis: String, Choice { case horizontal, vertical }
         public enum ButtonStyle: String, Choice { case automatic, plain, bordered, borderedProminent }

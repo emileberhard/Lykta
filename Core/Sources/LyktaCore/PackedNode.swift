@@ -111,7 +111,7 @@ private extension Node {
             throw LayoutError("\(path): timers and interval progress change with time, and an avatar is drawn once; use a fixed value")
         case .progress(.value, .linear):
             throw LayoutError("\(path).progress: a linear bar draws as a placeholder in an avatar image; use style circular")
-        case .date(_, .relative), .date(_, .offset), .date(_, .timer):
+        case .date(_, .relative), .date(_, .offset), .date(_, .timer), .date(_, .days):
             throw LayoutError("\(path): relative dates change with time, and an avatar is drawn once; use a fixed date or time")
         case .conditional(.environment, _, _):
             throw LayoutError("\(path).if: environment conditions change after arrival, and an avatar is drawn once; use a fixed condition")

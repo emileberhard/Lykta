@@ -107,8 +107,8 @@ below, its optional fields and an optional `modifiers` array.
 | --- | --- |
 | `{"text": "Hi"}` | Same as `"Hi"`. A number shows as text. |
 | `{"symbol": "bolt.fill"}` | Any SF Symbol name. `value` (0 to 1) fills symbols with variable parts, such as `wifi` or `speaker.wave.3.fill`. |
-| `{"timer": [start, end]}` | `countsDown` (true), `pausedAt` (a date), `showsHours` (true). Counts on the phone without updates. |
-| `{"date": date}` | `style`: `time` (default), `date`, `relative`, `offset`, `timer`. A `timer` date in the past counts up. |
+| `{"timer": [start, end]}` | `countsDown` (true), `pausedAt` (a date), `showsHours` (true). Counts on the phone without updates. At `pausedAt` it freezes at the time remaining when counting down or the time elapsed when counting up. |
+| `{"date": date}` | `style`: `time` (default), `date`, `relative`, `offset`, `timer`, `days`. A `timer` date in the past counts up. From Lykta 0.25.0, `days` shows whole calendar days remaining with a localized unit, updates on the phone and stays at zero after the target. It shows zero during the last partial day. It does not switch to hours. |
 | `{"concat": [parts]}` | One run of text from text, symbol, date and timer parts. Parts take only text modifiers. |
 | `{"svg": "<svg …>"}` | SVG markup drawn natively: icons, diagrams, artwork. See [drawings](#drawings). |
 | `{"shape": kind}` | `fill`, `stroke`, `lineWidth` (1), `lineCap` (`butt`, `round`, `square`), `dash` (lengths), `trim` (`[from, to]` within 0 to 1), `cornerRadius` (8, `roundedRectangle` only). Kinds: `rectangle`, `roundedRectangle`, `circle`, `ellipse`, `capsule`, `containerRelativeShape`. |

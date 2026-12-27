@@ -354,8 +354,17 @@ private extension Text {
         case let .text(text): self.init(verbatim: text)
         case let .symbol(name, value) where inline: self.init(Image(systemName: name, variableValue: value))
         case let .timer(interval, countsDown, pausedAt, showsHours):
-            self.init(timerInterval: interval, pauseTime: pausedAt, countsDown: countsDown, showsHours: showsHours)
-        case let .date(date, style): self.init(date, style: style.value)
+            let pause = pausedAt.map { countsDown ? interval.lowerBound + interval.upperBound.timeIntervalSince($0) : $0 }
+            self.init(timerInterval: interval, pauseTime: pause, countsDown: countsDown, showsHours: showsHours)
+        case let .date(date, style):
+            switch style {
+            case .time: self.init(date, style: .time)
+            case .date: self.init(date, style: .date)
+            case .relative: self.init(date, style: .relative)
+            case .offset: self.init(date, style: .offset)
+            case .timer: self.init(date, style: .timer)
+            case .days: self.init(.dateRange(endingAt: date), format: Date.ComponentsFormatStyle(style: .wide, fields: [.day]))
+            }
         case let .concat(parts) where !(parts.contains(where: \.content.isSymbol) && parts.contains(where: \.content.isSelfUpdating)):
             self = parts.reduce(Text(verbatim: "")) { text, part in Text("\(text)\(Text(part, inline: true) ?? Text(verbatim: ""))") }
         default: return nil
@@ -400,18 +409,6 @@ extension Node.Content.Shape.Kind {
         case .ellipse: AnyShape(Ellipse())
         case .capsule: AnyShape(Capsule())
         case .containerRelativeShape: AnyShape(ContainerRelativeShape())
-        }
-    }
-}
-
-extension Node.Content.DateStyle {
-    var value: Text.DateStyle {
-        switch self {
-        case .time: .time
-        case .date: .date
-        case .relative: .relative
-        case .offset: .offset
-        case .timer: .timer
         }
     }
 }
