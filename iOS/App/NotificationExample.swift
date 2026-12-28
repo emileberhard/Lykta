@@ -2,10 +2,6 @@ import Foundation
 import LyktaCore
 
 nonisolated struct NotificationExample: Identifiable, Sendable {
-    struct Route: Hashable {
-        let id: String
-    }
-
     let id: String
     let sender: String
     let body: String
@@ -13,8 +9,6 @@ nonisolated struct NotificationExample: Identifiable, Sendable {
     let image: Data?
     let media: [String: Data]
     private let fields: JSONValue
-
-    var route: Route { Route(id: id) }
 
     @concurrent static func load(from folder: URL) async throws -> [NotificationExample] {
         try folder.examples { try NotificationExample(file: $0) }

@@ -16,7 +16,7 @@ struct WidgetExampleView: View {
                         .listRowBackground(Color.clear)
                 }
             } footer: {
-                Text("Add the Lykta widget to your Home Screen or Lock Screen and choose “\(example.title)”.")
+                Text("Add the Lykta widget to your Home Screen or Lock Screen and choose “\(example.request.title)”.")
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
             }
@@ -25,7 +25,7 @@ struct WidgetExampleView: View {
             }
         }
         .listSectionSpacing(.compact)
-        .navigationTitle(example.title)
+        .navigationTitle(example.request.title)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) {
             ActionButton(title: "Send Widget", systemImage: "square.and.arrow.up.on.square", working: "Sending…", done: "Sent") {

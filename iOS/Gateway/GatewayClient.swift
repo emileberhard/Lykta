@@ -5,6 +5,10 @@ import Synchronization
 nonisolated struct AppError: LocalizedError {
     let status: Int?
     let errorDescription: String?
+
+    static var notConnected: AppError {
+        AppError(status: nil, errorDescription: String(localized: "Open Lykta to connect it to your gateway."))
+    }
 }
 
 nonisolated enum WidgetAnswer: Sendable {
@@ -54,15 +58,15 @@ nonisolated struct GatewayClient: Sendable {
     }
 
     func challenge() async throws -> Data {
-        try JSONDecoder().decode(Challenge.self, from: await send("GET", url.appending(path: "v1/devices/challenge"), token: nil, body: nil)).challenge
+        (try await fetch("GET", url.appending(path: "v1/devices/challenge"), token: nil, body: nil) as Challenge).challenge
     }
 
     func register(_ registration: Registration) async throws -> Credentials {
-        try JSONDecoder().decode(Credentials.self, from: await send("POST", url.appending(path: "v1/devices"), token: nil, body: registration))
+        try await fetch("POST", url.appending(path: "v1/devices"), token: nil, body: registration)
     }
 
     func sync(_ report: DeviceReport, secret: String) async throws -> SyncResult {
-        try JSONDecoder().decode(SyncResult.self, from: await send("PUT", url.appending(path: "v1/device"), token: secret, body: report))
+        try await fetch("PUT", url.appending(path: "v1/device"), token: secret, body: report)
     }
 
     func upload(_ batch: EventBatch, secret: String) async throws {
@@ -90,7 +94,7 @@ nonisolated struct GatewayClient: Sendable {
     }
 
     func createWidgetCredential(secret: String) async throws -> WidgetCredential {
-        try JSONDecoder().decode(WidgetCredential.self, from: await send("POST", url.appending(path: "v1/device/widgets/credential"), token: secret, body: nil))
+        try await fetch("POST", url.appending(path: "v1/device/widgets/credential"), token: secret, body: nil)
     }
 
     func report(_ report: WidgetReport, widgetToken: String) async throws {
@@ -99,7 +103,7 @@ nonisolated struct GatewayClient: Sendable {
 
     func widgets(widgetToken: String) async throws -> [WidgetSummary] {
         struct List: Decodable { let widgets: [WidgetSummary] }
-        return try JSONDecoder().decode(List.self, from: await send("GET", url.appending(path: "v1/device/widgets"), token: widgetToken, body: nil)).widgets
+        return (try await fetch("GET", url.appending(path: "v1/device/widgets"), token: widgetToken, body: nil) as List).widgets
     }
 
     func widget(_ id: UUID, family: WidgetLayout.Family, have revision: Int?, widgetToken: String) async throws -> WidgetAnswer {
@@ -139,6 +143,10 @@ nonisolated struct GatewayClient: Sendable {
         do {
             _ = try await send("DELETE", target, token: agentToken, body: nil)
         } catch let error as AppError where error.status == 404 {}
+    }
+
+    private func fetch<Answer: Decodable>(_ method: String, _ target: URL, token: String?, body: (any Encodable)?) async throws -> Answer {
+        try JSONDecoder().decode(Answer.self, from: await send(method, target, token: token, body: body))
     }
 
     private func send(_ method: String, _ target: URL, token: String?, body: (any Encodable)?) async throws -> Data {

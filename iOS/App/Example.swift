@@ -1,35 +1,53 @@
 import Foundation
 import LyktaCore
 
-nonisolated struct Example: Identifiable, Sendable {
-    static let activityName = "example"
+nonisolated enum ExampleRoute: Hashable {
+    case activity(Example.ID)
+    case widget(WidgetExample.ID)
+    case notification(NotificationExample.ID)
+}
 
-    let id: String
+nonisolated struct ExampleRequest: Sendable {
     let title: String
-    let preview: LyktaActivity.ContentState
+    private let layout: JSONValue
     private let fields: [String: JSONValue]
 
-    @concurrent static func load(from folder: URL, at date: Date) async throws -> [Example] {
-        try folder.examples { try Example(file: $0, at: date) }
-    }
-
-    private init(file: URL, at date: Date) throws {
+    init(file: URL) throws {
         guard case let .object(fields) = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file)),
               case let .string(title) = fields["title"], let layout = fields["layout"] else {
             throw LayoutError("expected a PUT body with a title and a layout")
         }
-        id = file.deletingPathExtension().lastPathComponent
         self.title = title
+        self.layout = layout
         self.fields = fields
-        preview = try LyktaActivity.ContentState(title: title, layout: layout.filled(with: Self.data(fields["data"], at: date), for: .activity).json)
     }
 
-    func request(at date: Date) -> JSONValue {
-        .object(fields.merging(["data": Self.data(fields["data"], at: date)]) { $1 })
+    func layout(at date: Date, for surface: Surface) throws -> [UInt8] {
+        try layout.filled(with: data(at: date), for: surface).json
     }
 
-    private static func data(_ data: JSONValue?, at date: Date) -> JSONValue {
-        (data ?? .object([:])).movingExampleTimes(to: date)
+    func body(at date: Date) -> JSONValue {
+        .object(fields.merging(["data": data(at: date)]) { $1 })
+    }
+
+    private func data(at date: Date) -> JSONValue {
+        (fields["data"] ?? .object([:])).movingExampleTimes(to: date)
+    }
+}
+
+nonisolated struct Example: Identifiable, Sendable {
+    static let activityName = "example"
+
+    let id: String
+    let request: ExampleRequest
+    let preview: LyktaActivity.ContentState
+
+    @concurrent static func load(from folder: URL, at date: Date) async throws -> [Example] {
+        try folder.examples { file in
+            let request = try ExampleRequest(file: file)
+            return Example(id: file.deletingPathExtension().lastPathComponent, request: request,
+                           preview: try LyktaActivity.ContentState(title: request.title, layout: request.layout(at: date, for: .activity)))
+        }
     }
 }
 

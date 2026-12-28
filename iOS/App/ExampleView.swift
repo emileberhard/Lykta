@@ -33,7 +33,7 @@ struct ExampleView: View {
             }
         }
         .listSectionSpacing(.compact)
-        .navigationTitle(example.title)
+        .navigationTitle(example.request.title)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) {
             ActionButton(title: "Start Live Activity", systemImage: "platter.filled.bottom.and.arrow.down.iphone", working: "Starting…", done: "Sent") {

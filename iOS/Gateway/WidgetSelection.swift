@@ -40,7 +40,7 @@ nonisolated struct WidgetQuery: EntityQuery {
 
     func suggestedEntities() async throws -> [WidgetEntity] {
         guard let gateway = GatewayClient.configured(timeout: 10), let credential = try KeychainItem.widget.load() else {
-            throw AppError(status: nil, errorDescription: String(localized: "Open Lykta to connect it to your gateway."))
+            throw AppError.notConnected
         }
         let entities: [WidgetEntity]
         do {
@@ -48,14 +48,14 @@ nonisolated struct WidgetQuery: EntityQuery {
             try? WidgetCache.remember(widgets, listedWith: credential, at: .now)
             entities = widgets.map { WidgetEntity(id: $0.id, title: $0.title) }
         } catch let error as AppError where error.status == 401 {
-            throw AppError(status: nil, errorDescription: String(localized: "Open Lykta to connect it to your gateway."))
+            throw AppError.notConnected
         } catch {
             let cached = try WidgetCache.titles(for: credential)
             guard !cached.isEmpty else { throw error }
             entities = cached.map { WidgetEntity(id: $0.id, title: $0.title) }
         }
         guard try KeychainItem.widget.load()?.widgetToken == credential.widgetToken else {
-            throw AppError(status: nil, errorDescription: String(localized: "Open Lykta to connect it to your gateway."))
+            throw AppError.notConnected
         }
         return entities
     }

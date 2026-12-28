@@ -129,7 +129,7 @@ final class Model {
     }
 
     var agentActivity: LiveActivity? {
-        activities.first { $0.attributes.name != Example.activityName && [.pending, .active, .stale].contains($0.state) }
+        activities.first { $0.attributes.name != Example.activityName && $0.state.isLive }
     }
 
     func open(_ tap: LinkTap) {
@@ -199,7 +199,7 @@ final class Model {
         do {
             _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         } catch {
-            telemetry.record("app.error", ["operation": .string("allowNotifications"), "error": .string(error.localizedDescription)])
+            telemetry.recordError(error.localizedDescription, during: "allowNotifications")
         }
         await refreshNotifications()
         await sync()
@@ -209,12 +209,12 @@ final class Model {
         guard let gateway, let credentials else { return false }
         telemetry.record("app.example", ["example": .string(example.id)])
         let name = Example.activityName
-        let isShowing = Activity<LyktaActivity>.activities.contains { $0.attributes.name == name && [.pending, .active, .stale].contains($0.activityState) }
+        let isShowing = Activity<LyktaActivity>.activities.contains { $0.attributes.name == name && ObservedState($0.activityState).isLive }
         let isSent = await showingErrors("example") {
             if !isShowing {
                 try await gateway.endActivity(name, agentToken: credentials.agentToken)
             }
-            try await gateway.putActivity(name, example.request(at: .now), agentToken: credentials.agentToken)
+            try await gateway.putActivity(name, example.request.body(at: .now), agentToken: credentials.agentToken)
         }
         guard isSent, self.credentials?.deviceSecret == credentials.deviceSecret else { return isSent }
         isLockHintPending = UIApplication.shared.applicationState == .active
@@ -250,7 +250,7 @@ final class Model {
         guard let gateway, let credentials else { return false }
         telemetry.record("app.widgetExample", ["example": .string(example.id)])
         return await showingErrors("widgetExample") {
-            try await gateway.putWidget(WidgetExample.widgetName, example.request(at: .now), agentToken: credentials.agentToken)
+            try await gateway.putWidget(WidgetExample.widgetName, example.request.body(at: .now), agentToken: credentials.agentToken)
         }
     }
 
@@ -318,7 +318,7 @@ final class Model {
             if let activity, let metrics {
                 recordTap(action.id, activity: activity, requestMs: Self.milliseconds(since: requestStarted), metrics: metrics, .failed)
             }
-            telemetry.record("app.error", activity: activity, ["operation": .string("action"), "error": .string(error.localizedDescription)])
+            telemetry.recordError(error.localizedDescription, during: "action", activity: activity)
             throw error
         }
         let requestMs = Self.milliseconds(since: requestStarted)
@@ -327,7 +327,7 @@ final class Model {
         case let (.activity(id), .update(update)):
             outcome = await apply(update, to: id)
         case let (_, .unreadable(error)):
-            telemetry.record("app.error", activity: activity, ["operation": .string("actionUpdate"), "error": .string(error)])
+            telemetry.recordError(error, during: "actionUpdate", activity: activity)
             outcome = .unreadable
         default:
             outcome = .none
@@ -393,8 +393,7 @@ final class Model {
     }
 
     fileprivate nonisolated static func milliseconds(since start: ContinuousClock.Instant) -> Double {
-        let elapsed = start.duration(to: .now).components
-        return (Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15).rounded()
+        (start.duration(to: .now) / .milliseconds(1)).rounded()
     }
 
     func reset() async {
@@ -440,7 +439,7 @@ final class Model {
                 telemetry.record("app.registered")
             }
         } catch {
-            telemetry.record("app.error", ["operation": .string("connect"), "error": .string(error.localizedDescription)])
+            telemetry.recordError(error.localizedDescription, during: "connect")
             phase = .failed(error.localizedDescription)
             return
         }
@@ -478,7 +477,7 @@ final class Model {
             }
         } catch {
             guard !Task.isCancelled else { return }
-            telemetry.record("app.error", ["operation": .string("widgets"), "error": .string(error.localizedDescription)])
+            telemetry.recordError(error.localizedDescription, during: "widgets")
         }
     }
 
@@ -597,7 +596,7 @@ final class Model {
             telemetry.record("app.notificationToken", ["fingerprint": .string(fingerprint(token.description.utf8))])
             registration = .registered(token)
         case let .failed(error):
-            telemetry.record("app.error", ["operation": .string("registerForNotifications"), "error": .string(error)])
+            telemetry.recordError(error, during: "registerForNotifications")
             registration = .failed(String(error.prefix(NotificationSettings.maximumRegistrationErrorLength)))
         }
         notifications = NotificationSettings(authorization: current.authorization, alertStyle: current.alertStyle, registration: registration)
@@ -627,12 +626,12 @@ final class Model {
             }
         } catch let error as AppError where error.status == 401 {
             guard self.credentials?.deviceSecret == credentials.deviceSecret else { return }
-            telemetry.record("app.error", ["operation": .string("sync"), "error": .string(error.localizedDescription)])
+            telemetry.recordError(error.localizedDescription, during: "sync")
             runTask?.cancel()
             phase = .failed("The gateway no longer knows this phone. Reset Lykta to register it again.")
         } catch {
             guard !Task.isCancelled, request == syncRequests else { return }
-            telemetry.record("app.error", ["operation": .string("sync"), "error": .string(error.localizedDescription)])
+            telemetry.recordError(error.localizedDescription, during: "sync")
             self.error = error.localizedDescription
             syncFailures += 1
             let delay = Duration.seconds(min(60, 1 << min(syncFailures, 6)))
@@ -663,7 +662,7 @@ final class Model {
             error = nil
             return true
         } catch {
-            telemetry.record("app.error", ["operation": .string(operation), "error": .string(error.localizedDescription)])
+            telemetry.recordError(error.localizedDescription, during: operation)
             self.error = error.localizedDescription
             return false
         }
@@ -744,7 +743,7 @@ struct LiveActivity: Identifiable, Equatable {
     let isEnding: Bool
 
     var canEnd: Bool {
-        times != nil && !isEnding && [.pending, .active, .stale].contains(state)
+        times != nil && !isEnding && state.isLive
     }
 }
 
@@ -785,9 +784,8 @@ private nonisolated enum TapUpdate {
         guard let shown = Activity<LyktaActivity>.activities.first(where: { $0.attributes.id == id }) else {
             return .missing
         }
-        guard [.pending, .active, .stale].contains(shown.activityState) else {
-            return .state(ObservedState(shown.activityState))
-        }
+        let state = ObservedState(shown.activityState)
+        guard state.isLive else { return .state(state) }
         let current = shown.content.state.fingerprint
         let next = update.contentState.fingerprint
         let content = ActivityContent(state: update.contentState,
@@ -802,6 +800,8 @@ private nonisolated enum TapUpdate {
 }
 
 private extension ObservedState {
+    nonisolated var isLive: Bool { [.pending, .active, .stale].contains(self) }
+
     nonisolated init(_ state: ActivityState) {
         self = switch state {
         case .pending: .pending

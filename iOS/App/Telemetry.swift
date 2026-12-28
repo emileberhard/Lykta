@@ -25,6 +25,10 @@ final class Telemetry {
         scheduleFlush()
     }
 
+    func recordError(_ message: String, during operation: String, activity: UUID? = nil) {
+        record("app.error", activity: activity, ["operation": .string(operation), "error": .string(message)])
+    }
+
     func startUploading(with send: @escaping (EventBatch) async throws -> Void) {
         upload = send
         scheduleFlush()
