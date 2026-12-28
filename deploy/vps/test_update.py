@@ -2,10 +2,13 @@ import fcntl
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
+import json
 import sqlite3
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -30,13 +33,54 @@ class UpdateTests(unittest.TestCase):
         self.enterContext(patch.object(updater.os, 'umask'))
         self.enterContext(patch.object(updater, 'preflight'))
         digest = 'sha256:' + hashlib.sha256(b'binary').hexdigest()
-        candidate = ((0, 18, 0), '0.18.0', {updater.ASSET: {'digest': digest}})
-        self.enterContext(patch.object(updater, 'latest', return_value=candidate))
+        self.release = {'assets': [{'name': updater.ASSET, 'digest': digest}]}
+        self.tags = ['0.17.0', '0.18.0']
+        self.unpublished = 0
+        self.requests = []
+        self.enterContext(patch.object(updater, 'get', side_effect=self.respond))
 
         def fetch(url, destination, limit):
             destination.write_bytes(b'bundle' if url.endswith('.json') else b'binary')
 
         self.enterContext(patch.object(updater, 'fetch', side_effect=fetch))
+
+    def respond(self, url):
+        self.requests.append(url)
+        if url.startswith(updater.RELEASES):
+            return io.BytesIO(json.dumps(self.release).encode())
+        if url.endswith('/info/refs?service=git-upload-pack'):
+            return io.BytesIO(b''.join(f'003e{"0" * 40} refs/tags/{tag}\n0041{"1" * 40} refs/tags/{tag}^{{}}\n'.encode() for tag in self.tags))
+        if self.unpublished > 0:
+            self.unpublished -= 1
+            raise urllib.error.HTTPError(url, 404, 'Not Found', {}, None)
+        return io.BytesIO(b'bundle')
+
+    def test_a_tag_without_its_binary_yet_is_awaited_with_the_update_lock_free(self):
+        self.unpublished = 2
+
+        def other_owner(_):
+            with (self.state / 'update.lock').open('w') as lock:
+                updater.claim(lock)
+
+        with patch.object(updater.time, 'sleep', side_effect=other_owner) as sleep, patch.object(updater, 'install') as install:
+            updater.main()
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(install.call_args.args[:2], ((0, 18, 0), '0.18.0'))
+
+    def test_a_tag_that_never_publishes_ends_the_run_and_does_not_block_an_older_release(self):
+        self.unpublished = updater.CHECKS
+        with patch.object(updater.time, 'sleep') as sleep:
+            self.assertIsNone(updater.latest())
+        self.assertLess(sleep.call_count * updater.CHECK_INTERVAL, 180)
+        self.tags, self.unpublished = ['0.17.0', '0.18.0', '0.19.0'], 1
+        with patch.object(updater.time, 'sleep') as sleep:
+            self.assertEqual(updater.latest()[1], '0.18.0')
+        sleep.assert_not_called()
+
+    def test_without_a_newer_tag_nothing_but_the_tag_list_is_requested(self):
+        self.tags = ['0.9.0', '0.17.0', 'beta']
+        self.assertIsNone(updater.latest())
+        self.assertEqual(len(self.requests), 1)
 
     def test_busy_gateway_defers_without_switching_and_keeps_admitting(self):
         def another_request(_):

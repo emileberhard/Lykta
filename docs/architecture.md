@@ -978,6 +978,10 @@ where applicable.
 `lykta-gateway/<version>` as pending on the admitted commit, publishes the
 binary and attestation, waits for public health and records its result.
 The VPS verifies the tagged workflow identity and digest before installing.
+Its updater looks at the public tags every three minutes. A release tag appears
+minutes before its binary, so the updater then checks for that binary every ten
+seconds, with `update.lock` free, and installs it once it is published.
+GitHub's anonymous release list showed new releases minutes late.
 TestFlight waits for the gateway job to succeed, then checks the public
 version again. While the public version is missing or too old,
 `scripts/wait-for-gateway` fails immediately on a failed deploy, allows a
