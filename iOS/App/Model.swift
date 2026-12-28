@@ -12,7 +12,7 @@ import WidgetKit
 @Observable
 final class Model {
     enum Phase {
-        case unconfigured, connecting, ready
+        case unconfigured, connecting, ready, forgotten
         case failed(String)
     }
 
@@ -88,8 +88,9 @@ final class Model {
 
     func start() {
         telemetry.start(launch: launchDetail())
-        if case .failed = phase {
-            phase = .connecting
+        switch phase {
+        case .failed, .forgotten: phase = .connecting
+        case .unconfigured, .connecting, .ready: break
         }
         runTask?.cancel()
         runTask = Task { await run() }
@@ -126,6 +127,10 @@ final class Model {
             syncWidgets()
             WidgetCenter.shared.reloadAllTimelines()
         }
+    }
+
+    var problem: String? {
+        if case let .failed(message) = phase { message } else { error }
     }
 
     var agentActivity: LiveActivity? {
@@ -628,7 +633,7 @@ final class Model {
             guard self.credentials?.deviceSecret == credentials.deviceSecret else { return }
             telemetry.recordError(error.localizedDescription, during: "sync")
             runTask?.cancel()
-            phase = .failed("The gateway no longer knows this phone. Reset Lykta to register it again.")
+            phase = .forgotten
         } catch {
             guard !Task.isCancelled, request == syncRequests else { return }
             telemetry.recordError(error.localizedDescription, during: "sync")
@@ -644,7 +649,7 @@ final class Model {
         refreshActivities()
     }
 
-    private func refreshActivities() {
+    func refreshActivities() {
         activities = Activity<LyktaActivity>.activities.map {
             let id = $0.attributes.id
             return LiveActivity($0, times: times[id], isEnding: requestedEnds.contains(id))

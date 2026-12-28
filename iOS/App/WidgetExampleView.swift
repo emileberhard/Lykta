@@ -10,9 +10,10 @@ struct WidgetExampleView: View {
         List {
             Section {
                 ForEach(example.families, id: \.self) { family in
-                    WidgetPreview(layout: example.layout, family: family)
+                    FittedWidget(layout: example.layout, family: family)
                         .frame(maxWidth: .infinity)
                         .accessibilityElement(children: .combine)
+                        .listRowInsets(.horizontal, 0)
                         .listRowBackground(Color.clear)
                 }
             } footer: {
@@ -20,18 +21,33 @@ struct WidgetExampleView: View {
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
             }
-            if let error = model.error {
-                Section { Problem(error) }
-            }
         }
         .listSectionSpacing(.compact)
         .navigationTitle(example.request.title)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) {
-            ActionButton(title: "Send Widget", systemImage: "square.and.arrow.up.on.square", working: "Sending…", done: "Sent") {
-                await model.send(example)
+            ExampleActions(error: model.problem) {
+                ActionButton(title: "Send Widget", systemImage: "square.and.arrow.up.on.square", working: "Sending…", done: "Sent") {
+                    await model.send(example)
+                }
+                .mainAction(isReady: model.phase.isReady)
             }
-            .mainAction(isReady: model.phase.isReady)
         }
+    }
+}
+
+private struct FittedWidget: View {
+    let layout: WidgetLayout
+    let family: WidgetLayout.Family
+
+    var body: some View {
+        let size = WidgetPreview.size(of: family)
+        GeometryReader { geometry in
+            WidgetPreview(layout: layout, family: family)
+                .scaleEffect(geometry.size.width / size.width)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .aspectRatio(size.width / size.height, contentMode: .fit)
+        .frame(maxWidth: size.width)
     }
 }

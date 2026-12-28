@@ -4,7 +4,6 @@ import UIKit
 struct HandoffView: View {
     let model: Model
     let handoff: Model.Handoff
-    @State private var isCopied = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -30,9 +29,9 @@ struct HandoffView: View {
                 } actions: {
                     Button("Try Again") { model.retryHandoff() }
                         .buttonStyle(.borderedProminent)
-                    Button(isCopied ? "Copied" : "Copy Link", systemImage: isCopied ? "checkmark" : "doc.on.doc") {
+                    ActionButton(title: "Copy Link", systemImage: "doc.on.doc", working: "Copying…", done: "Copied") {
                         UIPasteboard.general.url = handoff.link
-                        isCopied = true
+                        return true
                     }
                     Button("Open Lykta") { model.leaveHandoff() }
                 }
@@ -40,13 +39,12 @@ struct HandoffView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: handoff) {
-            isCopied = false
             await model.openHandoff()
         }
     }
 }
 
-private struct DelayedProgress: View {
+struct DelayedProgress: View {
     @State private var isShown = false
 
     var body: some View {

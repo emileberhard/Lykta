@@ -7,7 +7,7 @@ nonisolated struct AppError: LocalizedError {
     let errorDescription: String?
 
     static var notConnected: AppError {
-        AppError(status: nil, errorDescription: String(localized: "Open Lykta to connect it to your gateway."))
+        AppError(status: nil, errorDescription: String(localized: "Open Lykta to connect."))
     }
 }
 

@@ -30,6 +30,7 @@ struct ActionButton: View {
         .disabled(phase == .working)
         .accessibilityShowsLargeContentViewer()
         .sensoryFeedback(.success, trigger: phase) { $1 == .done }
+        .sensoryFeedback(.error, trigger: phase) { $0 == .working && $1 == .ready }
         .task(id: phase) {
             guard phase == .done, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
             phase = .ready
@@ -37,7 +38,34 @@ struct ActionButton: View {
     }
 }
 
+struct ExampleActions<Content: View>: View {
+    let error: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let error {
+                Problem(error)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .noticeCard()
+            }
+            content
+        }
+        .animation(.easeOut(duration: 0.2), value: error)
+        .onChange(of: error) { _, error in
+            if let error { AccessibilityNotification.Announcement(error).post() }
+        }
+    }
+}
+
 extension View {
+    func noticeCard() -> some View {
+        font(.subheadline)
+            .padding(14)
+            .glassEffect(.regular, in: .rect(cornerRadius: 26))
+            .padding(.horizontal)
+    }
+
     func mainAction(isReady: Bool) -> some View {
         buttonStyle(.glassProminent)
             .tint(.primary)
@@ -48,6 +76,7 @@ extension View {
             .disabled(!isReady)
             .padding(.horizontal)
     }
+
     func shown(_ isShown: Bool) -> some View {
         opacity(isShown ? 1 : 0)
             .accessibilityHidden(!isShown)

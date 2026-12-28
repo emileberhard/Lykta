@@ -45,6 +45,7 @@ private struct AppView: View {
                     .transition(.replace(reduceMotion: reduceMotion))
             } else {
                 HomeView(model: model)
+                    .onAppear { model.refreshActivities() }
                     .transition(.replace(reduceMotion: reduceMotion))
             }
         }

@@ -93,6 +93,9 @@ private struct ActivityHeader: View {
                     .fontWeight(.semibold)
                     .frame(width: 28, height: 28)
                     .background(.fill.tertiary, in: .circle)
+                    .padding(8)
+                    .contentShape(.rect)
+                    .padding(-8)
             }
             .tint(.primary)
             .accessibilityShowsLargeContentViewer()

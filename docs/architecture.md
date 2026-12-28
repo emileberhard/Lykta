@@ -302,13 +302,16 @@ launch of a release that has it, to whether an earlier release already ran,
 read from `bundleVersion`, so existing installs skip the introduction.
 `agentConnected` latches when the first agent activity appears and Reset
 clears it; while it is set, Copy Agent Setup moves from the home screen's
-buttons into its menu. Asking the gateway whether an agent ever wrote would
+filled button into its menu. Asking the gateway whether an agent ever wrote would
 need a device API field, and the phone already observes the activity.
 
 **The app shows each activity's times and ends it through the gateway.**
 Each card on the home screen has a header with the activity's title, status
 and last change, and a menu with Details, a sheet with its times and name, and
-End Activity. The gateway returns the times in its answer to the device report
+End Activity. The logo above shrinks and drops its line of text while a card
+shows, so the cards start higher. The home screen reads ActivityKit as it
+appears, so the logo does not change size on launch, and not in `Model.init`,
+which a tap's background launch would wait for. The gateway returns the times in its answer to the device report
 the app already sends, for the activities that report lists, so they cost no
 request of their own and reach only the phone that shows them: `startedAt`,
 `updatedAt`, which a start, an accepted change or a tap sets, and `endsAt`,
