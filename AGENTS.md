@@ -20,7 +20,7 @@ boundary below. `CLAUDE.md` is a symlink to this file.
 | `iOS/Avatars` | The extension-only bounded drawn avatar and the independent Core Graphics initials shared by the extension and app gallery |
 | `iOS/App/AppIcon.icon` | The final app icon, three overlapping lights; change it only when the maintainer asks |
 | `Gateway` | HTTP API, `Store` (all durable state) and its `Schema`, delivery and APNs, and `RenderQueue`, which hands agents' previews to a render worker in memory |
-| `Gateway/Sources/LyktaGateway/Skill` | The agent skill the gateway serves; `.agents/skills/lykta` links to it |
+| `Gateway/Sources/LyktaGateway/Skill`, `Gateway/Sources/SkillFiles` | The agent skill the gateway serves, which `.agents/skills/lykta` links to, and the C target that compiles its files into the gateway |
 | `Gateway/Sources/LyktaGateway/Skill/scripts`, `scripts/check-cli` | The `lykta` command agents send with, as `lykta` for sh with curl and its PowerShell twin `lykta.ps1`, the `hello.json` activity its setup starts, and the check that runs both against `lykta-gateway simulate` |
 | `.agents/skills/self-host` | Setting up a gateway and app build |
 | `scripts/screenshots`, `iOS/AppStore/compose.swift`, `iOS/AppStore/cards`, `iOS/App/Capture.swift` | The App Store slides: the script that captures the Debug app on a simulator, caches the captures by the files that draw them and composes the slides, the composer, the cards the slides show, and the capture mode, which renders those cards' Lock Screen views, widgets and notification avatars |
@@ -88,8 +88,8 @@ boundary below. `CLAUDE.md` is a symlink to this file.
 - The app bundles the skill's `examples` folder, and its gallery draws and
   sends exactly those files, so every example must render in the app built
   from the same commit. A notification example names its media files, kept
-  beside it, where the ids go. File names are unique across the skill, because
-  the gateway embeds them under flattened names. Example times stay within two days of 1793000000;
+  beside it, where the ids go. List a new skill file in `SkillFiles.c`,
+  which compiles it into the gateway. Example times stay within two days of 1793000000;
   Core's `movingExampleTimes` moves them to the present for the gallery and
   `just render`. The App Store cards in `iOS/AppStore/cards` keep the same
   folder layout and time window; a card joins the skill's `examples` only

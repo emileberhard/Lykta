@@ -720,7 +720,7 @@ struct GatewayTests {
     }
 
     @Test static func everyFeatureTheSkillUsesHasAVersion() throws {
-        let markdown = String(decoding: PackageResources.layout_md + PackageResources.controls_md, as: UTF8.self)
+        let markdown = String(decoding: try #require(API.skillFiles["references/layout.md"]) + #require(API.skillFiles["references/controls.md"]), as: UTF8.self)
         let snippets = try markdown.components(separatedBy: "```json\n").dropFirst().map { block in
             try JSONDecoder().decode([String: JSONValue].self, from: Data(block.components(separatedBy: "\n```")[0].utf8))
         }
@@ -1213,7 +1213,7 @@ struct GatewayTests {
 
     @Test static func theSkillsDocsCommandsReadEveryExampleInOutputsHarnessesShowWhole() throws {
         let skill = Self.exampleDirectory.deletingLastPathComponent()
-        let commands = String(decoding: PackageResources.SKILL_md, as: UTF8.self).split(separator: "\n")
+        let commands = String(decoding: try #require(API.skillFiles["SKILL.md"]), as: UTF8.self).split(separator: "\n")
             .filter { $0.hasPrefix("lykta docs ") }.map { $0.split(separator: " ").dropFirst(2).map(String.init) }
         for files in commands {
             let printed = try files.reduce(0) { $0 + $1.utf8.count + 9 + (try Data(contentsOf: skill.appending(path: $1)).count) }

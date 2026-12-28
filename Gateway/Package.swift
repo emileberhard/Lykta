@@ -15,9 +15,11 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CSQLite", pkgConfig: "sqlite3", providers: [.apt(["libsqlite3-dev"])]),
+        .target(name: "SkillFiles"),
         .executableTarget(
             name: "LyktaGateway",
             dependencies: [
+                "SkillFiles",
                 .product(name: "LyktaCore", package: "Core"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
@@ -27,11 +29,12 @@ let package = Package(
                 .product(name: "X509", package: "swift-certificates"),
                 .target(name: "CSQLite", condition: linux),
             ],
-            resources: [.embedInCode("Skill")]
+            exclude: ["Skill"]
         ),
         .testTarget(name: "LyktaGatewayTests", dependencies: [
             "LyktaGateway",
             .product(name: "NIOEmbedded", package: "swift-nio"),
         ]),
-    ]
+    ],
+    cLanguageStandard: .c2x
 )

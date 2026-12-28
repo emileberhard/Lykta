@@ -467,7 +467,7 @@ struct NotificationTests {
     @Test func everyNotificationExampleIsListedAndSends() async throws {
         let folder = GatewayTests.exampleDirectory.appending(path: "notifications")
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted()
-        let reference = String(decoding: PackageResources.notifications_md, as: UTF8.self)
+        let reference = String(decoding: try #require(API.skillFiles["references/notifications.md"]), as: UTF8.self)
         var unused = Set(files.filter { !$0.hasSuffix(".json") })
         #expect(files.contains { $0.hasSuffix(".json") })
         for file in files where file.hasSuffix(".json") {
