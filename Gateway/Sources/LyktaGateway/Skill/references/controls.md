@@ -24,7 +24,7 @@ so it works while no agent runs:
 | Key | Change |
 | --- | --- |
 | `set` | `{"path": value}` sets each path to the value. Values fill from the data like the rest of the layout, so `"set": {"answer": "{{choice.label}}"}` copies a label. |
-| `add` | `{"path": number}` adds the number to the number at the path. `{"path": {"since": "date.path"}}` adds the seconds since the date at that path, which moves a paused timer's start and end past the pause. |
+| `add` | `{"path": number}` adds the number to the number at the path, in decimal, so steps of `0.1` stay exact. `{"path": {"since": "date.path"}}` adds the seconds since the date at that path, which moves a paused timer's start and end past the pause. |
 | `now` | `{"path": seconds}` sets the path to the time the gateway receives the press, in Unix seconds, plus the seconds. |
 
 Paths name values the data already holds, take `each` names and brackets like

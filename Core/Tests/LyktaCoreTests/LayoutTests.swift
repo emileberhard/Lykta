@@ -208,6 +208,23 @@ struct TemplateTests {
         }
     }
 
+    @Test(arguments: [10, 100, 1000])
+    func repeatedStepsLandOnTheDecimalsTheAgentWrote(scale: Int) throws {
+        for step in [1, 2, 3, 5, 7, 25, 125] {
+            for start in [0, 1, scale / 2] {
+                let up = try button(#"{"add": {"n": \#(Double(step) / Double(scale))}}"#)
+                let down = try button(#"{"add": {"n": \#(-Double(step) / Double(scale))}}"#)
+                var data = JSONValue.object(["n": .number(Double(start) / Double(scale))])
+                for (press, count) in [(up, Array(1...40)), (down, Array((0..<40).reversed()))] {
+                    for count in count {
+                        data = try press.applied(to: data, at: .distantPast)
+                        #expect(data == .object(["n": .number(Double(start + count * step) / Double(scale))]))
+                    }
+                }
+            }
+        }
+    }
+
     private func button(_ effects: String) throws -> Effects {
         let lockScreen = #"{"button": "go", "label": "Go", \#(effects.dropFirst())"#
         return try #require(Layout(json: Array(layoutJSON(lockScreen).utf8))

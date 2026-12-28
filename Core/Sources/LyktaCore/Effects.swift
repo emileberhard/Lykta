@@ -59,8 +59,8 @@ public struct Effects: Equatable, Sendable {
         for (path, change) in changes {
             let value: JSONValue = switch change {
             case let .set(value): value
-            case let .add(amount): .number(try data.number(at: path) + amount)
-            case let .addSeconds(since): .number(try data.number(at: path) + seconds - data.date(at: since))
+            case let .add(amount): .number(try data.number(at: path).adding(amount))
+            case let .addSeconds(since): .number(try data.number(at: path).adding(seconds.adding(-data.date(at: since))))
             case let .now(offset): .number(seconds + offset)
             }
             if case let .number(number) = value, !number.isFinite { throw LayoutError("\"\(path)\" would not be a finite number") }
@@ -92,6 +92,14 @@ public struct Effects: Equatable, Sendable {
             try fields.allowOnly(["since"])
             self = .since(try fields.text("since", maximumLength: 256))
         }
+    }
+}
+
+private extension Double {
+    func adding(_ other: Double) -> Double {
+        guard let left = Decimal(string: description), let right = Decimal(string: other.description),
+              let sum = Double((left + right).description), sum.isFinite else { return self + other }
+        return sum
     }
 }
 
