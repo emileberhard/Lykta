@@ -458,7 +458,7 @@ struct GatewayTests {
     }
 
     @Test(arguments: ["update", "end"])
-    func throttlingNeverCountsTowardGivingUpOnAnUpdateOrEnd(_ call: String) async throws {
+    func neverGivesUpOnAnUpdateOrEndAppleHasNotRefused(_ call: String) async throws {
         try await put("build", Self.start)
         try await deliver(at: now)
         if call == "update" {
@@ -467,16 +467,12 @@ struct GatewayTests {
             #expect(try await send("DELETE", "/v1/activities/build").status == 200)
         }
         var time = now + 1
-        for _ in 0..<Store.maximumAttempts + 2 {
-            push.fail(call, .rejected(status: 429, reason: "TooManyRequests"))
+        let errors: [APNsError] = [.rejected(status: 429, reason: "TooManyRequests"), .rejected(status: 503, reason: "ServiceUnavailable"),
+                                   .notSent("offline"), .unknown("timed out")]
+        for error in errors + errors + errors {
+            push.fail(call, error)
             try await deliver(at: time)
-            #expect(try await status("build").delivery == "throttled")
-            time += 301
-        }
-        for _ in 0..<Store.maximumAttempts - 1 {
-            push.fail(call, .rejected(status: 503, reason: "ServiceUnavailable"))
-            try await deliver(at: time)
-            #expect(try await status("build").delivery == "pending")
+            #expect(["throttled", "pending"].contains(try await status("build").delivery))
             time += 301
         }
         try await deliver(at: time)
@@ -543,6 +539,82 @@ struct GatewayTests {
             try await deliver(at: now + time)
         }
         #expect(push.sent.suffix(6) == ["update 10", "update 5", "update 5", "update 10", "update 10", "update 5"])
+    }
+
+    @Test(arguments: [false, true])
+    func anUpdateThatDidNotGoOutKeepsItsAlertAndUrgency(restarted: Bool) async throws {
+        let started: Identified = try await put("stepper", Self.buttonCounter)
+        try await deliver(at: now)
+        func attempt(at time: Int) async throws {
+            if restarted {
+                #expect(try await store.claim(now: time, limit: 4).count == 1)
+                try await store.recover(now: time)
+            } else {
+                push.fail("update", .rejected(status: 503, reason: "ServiceUnavailable"))
+                try await deliver(at: time)
+            }
+        }
+        try await put("stepper", ["alert": ["body": "Ready"]])
+        try await attempt(at: now + 1)
+        try await deliver(at: now + 3)
+        #expect(push.activityAlerts.last == "Ready")
+        #expect(await act(Action(id: UUID(), target: .activity(started.id), input: .button("up")), at: Double(now + 4)).status == 200)
+        #expect(try await send("PUT", "/v1/activities/stepper", body: ["data": ["count": .number(5)]], at: Double(now + 7)).status == 200)
+        try await attempt(at: now + 7)
+        try await deliver(at: now + 9)
+        let events: Events = try await send("GET", "/v1/events").decoded()
+        #expect(events.events.last { $0.name == "push.update" }?.detail["reason"] == .string("tap"))
+        #expect(try await status("stepper").delivery == "accepted")
+    }
+
+    @Test(arguments: UInt64(0)..<12)
+    func theLastStateAndAlertArriveWhateverInterruptsThem(seed: UInt64) async throws {
+        var random = SeededGenerator(state: seed)
+        let started: Identified = try await put("stepper", Self.buttonCounter)
+        try await deliver(at: now)
+        var time = now
+        var sending: Job?
+        var lastAlert: String?
+        var arrived: [Activity] = []
+        func accept(_ job: Job) async throws {
+            try await store.finish(job, Attempt(outcome: .accepted, detail: [:]), now: time)
+            guard case let .activity(update) = job else { return }
+            arrived.append(update.activity)
+        }
+        for step in 1...60 {
+            time += Int.random(in: 1...40, using: &random)
+            switch Int.random(in: 0..<8, using: &random) {
+            case 0:
+                #expect(try await send("PUT", "/v1/activities/stepper", body: ["data": ["count": .number(Double(step * 10))]], at: Double(time)).status == 200)
+            case 1:
+                lastAlert = "Alert \(step)"
+                #expect(try await send("PUT", "/v1/activities/stepper", body: ["alert": ["body": .string("Alert \(step)")]], at: Double(time)).status == 200)
+            case 2:
+                #expect(await act(Action(id: UUID(), target: .activity(started.id), input: .button("up")), at: Double(time)).status == 200)
+            default:
+                guard let job = sending else {
+                    sending = try await store.claim(now: time, limit: 1).first
+                    continue
+                }
+                sending = nil
+                switch Int.random(in: 0..<4, using: &random) {
+                case 0: try await accept(job)
+                case 1: try await store.finish(job, Attempt(outcome: .retry("throttled", throttled: true), detail: [:]), now: time)
+                case 2: try await store.finish(job, Attempt(outcome: .unknown("timed out"), detail: [:]), now: time)
+                default: try await store.recover(now: time)
+                }
+            }
+        }
+        if sending != nil { try await store.recover(now: time) }
+        for _ in 0..<4 {
+            time += 301
+            for job in try await store.claim(now: time, limit: 4) { try await accept(job) }
+        }
+        let detail: Detail = try await send("GET", "/v1/activities/stepper").decoded()
+        #expect(arrived.last?.revision == detail.revision)
+        let alerts = arrived.compactMap { $0.alert?.body }
+        #expect(alerts.last == lastAlert)
+        #expect(Set(alerts).count == alerts.count)
     }
 
     @Test func aThrottledUpdateStaysImmediateUntilAppleAcceptsIt() async throws {

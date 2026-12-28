@@ -64,6 +64,7 @@ extension StoredEvent {
 
 actor Store {
     static let maximumAttempts = 5
+    private static let unclaimed = "alert = COALESCE(alert, claimed_alert), urgent = MAX(urgent, claimed_urgent)"
     static let immediateUpdateInterval = 30
     private static let tapAnswerWindow = 10
     private static let tapAnswerInterval = 3
@@ -855,10 +856,11 @@ actor Store {
 
     func recover(now: Int) throws {
         try db.run("""
-            UPDATE activities SET phase = 'live', last_sent_at = MAX(last_sent_at, ?), delivery = 'unknown', error = 'The gateway restarted while starting this activity.'
+            UPDATE activities SET phase = 'live', in_flight = 0, last_sent_at = MAX(last_sent_at, ?), delivery = 'unknown',
+              error = 'The gateway restarted while starting this activity.'
               WHERE in_flight = 1 AND phase = 'starting' AND channel IS NOT NULL
             """, now)
-        try db.execute("UPDATE activities SET in_flight = 0 WHERE in_flight = 1")
+        try db.execute("UPDATE activities SET in_flight = 0, \(Self.unclaimed) WHERE in_flight = 1")
         try db.run("UPDATE widget_phones SET in_flight = 0, pushed_at = ? WHERE in_flight = 1", now)
         try db.transaction {
             try record("notification.unknown", notifications: db.query("""
@@ -997,7 +999,10 @@ actor Store {
                 """, now, free - jobs.count, now - Self.immediateUpdateInterval, now - Self.activityLifetime)
             jobs += try rows.map { row in
                 let activity = try Activity(row)
-                try db.run("UPDATE activities SET in_flight = 1, last_sent_at = ?, alert = NULL, urgent = 0 WHERE id = ?", now, activity.id)
+                try db.run("""
+                    UPDATE activities SET in_flight = 1, last_sent_at = ?, claimed_alert = alert, claimed_urgent = urgent, alert = NULL, urgent = 0
+                      WHERE id = ?
+                    """, now, activity.id)
                 let device: PushEnvironment = try row["environment"]
                 let token: PushToken? = try row["push_token"]
                 let movedHash: String? = try row["moved_push_token_hash"]
@@ -1093,26 +1098,19 @@ actor Store {
         let phase = job.activity.phase
         var outcome = attempt.outcome
         if case let .unknown(error) = outcome, phase != .starting { outcome = .retry(error, throttled: false) }
-        let outlastsThrottling = phase == .live || phase == .ending
-        var failures = job.activity.failures
-        var throttlingEnded = false
-        if case let .retry(error, throttled) = outcome {
-            throttlingEnded = outlastsThrottling && !throttled && job.activity.delivery == .throttled
-            if throttlingEnded { failures = 0 }
-            if !(outlastsThrottling && throttled), failures + 1 >= Self.maximumAttempts { outcome = .failed(error, clearsPushToken: false) }
+        if case let .retry(error, _) = outcome, phase == .starting || phase == .ended, job.activity.failures + 1 >= Self.maximumAttempts {
+            outcome = .failed(error, clearsPushToken: false)
         }
         let id = job.activity.id
         let revision = job.activity.revision
         try db.transaction {
             guard try !db.query("UPDATE activities SET in_flight = 0 WHERE id = ? RETURNING id", id).isEmpty else { return }
             try record(phase.pushEvent, device: job.activity.deviceID, activity: id, attempt.detail.merging(outcome.record) { $1 })
-            let alert = try job.activity.alert.map(Self.encoded)
             switch (phase, outcome) {
             case let (_, .retry(error, throttled)):
-                try db.run("""
-                    UPDATE activities SET retry_at = ?, failures = CASE WHEN ? THEN 1 ELSE failures + 1 END, delivery = ?, error = ?,
-                      alert = COALESCE(alert, ?) WHERE id = ? AND phase = ?
-                    """, now + Self.retryDelay(after: failures), throttlingEnded, throttled ? DeliveryState.throttled : .pending, error, alert, id, phase)
+                try db.run("UPDATE activities SET \(Self.unclaimed) WHERE id = ?", id)
+                try db.run("UPDATE activities SET retry_at = ?, failures = failures + 1, delivery = ?, error = ? WHERE id = ? AND phase = ?",
+                           now + Self.retryDelay(after: job.activity.failures), throttled ? DeliveryState.throttled : .pending, error, id, phase)
             case (.ended, _):
                 try db.run("UPDATE activities SET channel = NULL WHERE id = ?", id)
             case (.starting, .accepted):
@@ -1149,7 +1147,7 @@ actor Store {
             case (.starting, .wrongEnvironment):
                 try db.run("UPDATE devices SET moved_push_token_hash = ? WHERE id = ? AND push_token = ?",
                            job.pushToken.map { Self.hash($0.description) }, job.activity.deviceID, job.pushToken)
-                try db.run("UPDATE activities SET alert = COALESCE(alert, ?) WHERE id = ?", alert, id)
+                try db.run("UPDATE activities SET \(Self.unclaimed) WHERE id = ?", id)
             case (_, .unknown):
                 preconditionFailure("unknown outcomes of non-start jobs are retried")
             case (_, .wrongEnvironment):
