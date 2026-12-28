@@ -808,8 +808,7 @@ actor Store {
             }
             let paths = Set(set.keys).union((offsets ?? [:]).keys)
             for path in paths {
-                guard (1...256).contains(path.utf8.count), !path.contains("{{"),
-                      !path.split(separator: ".", omittingEmptySubsequences: false).contains("") else {
+                guard path.isDataPath else {
                     throw APIError(.invalidRequest, "set: \"\(path)\" is not a data path.")
                 }
                 guard set[path] == nil || offsets?[path] == nil,

@@ -11,6 +11,12 @@ struct Alert: Codable, Equatable, Sendable {
     let sound: Bool?
 }
 
+extension String {
+    var isDataPath: Bool {
+        (1...256).contains(utf8.count) && !contains("{{") && !split(separator: ".", omittingEmptySubsequences: false).contains("")
+    }
+}
+
 protocol ContentRequest: Decodable {
     associatedtype CodingKeys: CodingKey & CaseIterable
     var title: String? { get }

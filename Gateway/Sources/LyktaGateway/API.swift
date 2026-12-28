@@ -138,7 +138,7 @@ struct API: Sendable {
             try await store.deleteDevice(try await phone(request))
             return .noContent
         case ("DELETE", "v1/device/activities/{id}"):
-            try await store.end(try await phone(request), id: try Self.activity(path[3]), now: now)
+            try await store.end(try await phone(request), id: try Self.id(path[3], of: "activity"), now: now)
             return .noContent
         case ("POST", "v1/device/actions"):
             let device = try await phone(request)
@@ -192,11 +192,11 @@ struct API: Sendable {
         case ("GET", "v1/notifications/{name}"):
             return Self.json(200, try await store.notification(try await agent(request), name: try Self.name(path[2]), now: now))
         case ("POST", "v1/device/notifications/{id}/report"):
-            try await store.reportNotification(try Self.notification(path[3]), token: try Self.bearer(request), try Self.decode(request.body), avatarFailure: request.query["avatarFailure"].flatMap(PackedNode.Failure.init(rawValue:)), now: now)
+            try await store.reportNotification(try Self.id(path[3], of: "notification"), token: try Self.bearer(request), try Self.decode(request.body), avatarFailure: request.query["avatarFailure"].flatMap(PackedNode.Failure.init(rawValue:)), now: now)
             return .noContent
         case ("GET", "v1/device/notifications/{id}/media/{media}"):
             guard let medium = MediaID(rawValue: path[5]) else { throw APIError(.notFound, "No medium has the id \(path[5]).") }
-            let (bytes, contentType) = try await store.notificationMedium(try Self.notification(path[3]), token: try Self.bearer(request),
+            let (bytes, contentType) = try await store.notificationMedium(try Self.id(path[3], of: "notification"), token: try Self.bearer(request),
                                                                           medium: medium, now: now)
             return HTTPResponse(status: 200, contentType: contentType, body: bytes)
         case ("POST", "v1/media"):
@@ -293,7 +293,7 @@ struct API: Sendable {
             return Self.json(200, RenderReply(id: reply.id, warnings: reply.warnings + warnings))
         case ("GET", "v1/render/images/{id}"):
             let device = try await agent(request)
-            guard let id = UUID(uuidString: path[3]) else { throw APIError(.notFound, "No render has the id \(path[3]).") }
+            let id = try Self.id(path[3], of: "render")
             return HTTPResponse(status: 200, contentType: "image/png", body: try await renders.image(id, device: device.id))
         case ("GET", "v1/render/jobs"):
             try worker(request)
@@ -310,7 +310,7 @@ struct API: Sendable {
             return job.map { Self.json(200, $0) } ?? .noContent
         case ("PUT", "v1/render/jobs/{id}"):
             try worker(request)
-            guard let id = UUID(uuidString: path[3]) else { throw APIError(.notFound, "No claimed render has the id \(path[3]).") }
+            let id = try Self.id(path[3], of: "claimed render")
             try await renders.complete(id, with: try Self.decode(request.body))
             return .noContent
         case ("GET", "v1/activities"):
@@ -407,13 +407,8 @@ struct API: Sendable {
         return String(value.dropFirst(7))
     }
 
-    private static func activity(_ text: String) throws -> UUID {
-        guard let id = UUID(uuidString: text) else { throw APIError(.notFound, "No activity has the id \(text).") }
-        return id
-    }
-
-    private static func notification(_ text: String) throws -> UUID {
-        guard let id = UUID(uuidString: text) else { throw APIError(.notFound, "No notification has the id \(text).") }
+    private static func id(_ text: String, of kind: String) throws -> UUID {
+        guard let id = UUID(uuidString: text) else { throw APIError(.notFound, "No \(kind) has the id \(text).") }
         return id
     }
 
@@ -453,7 +448,7 @@ struct API: Sendable {
         guard request.ifRevision.map({ $0 >= 1 }) != false else { throw invalid("ifRevision must be a revision the gateway returned.") }
         guard request.cursor.map({ $0 >= 0 }) != false else { throw invalid("cursor must be a whole number 0 or greater.") }
         let paths = request.now?.keys.sorted() ?? []
-        if let path = paths.first(where: { !(1...256).contains($0.utf8.count) || $0.contains("{{") || $0.split(separator: ".", omittingEmptySubsequences: false).contains("") }) {
+        if let path = paths.first(where: { !$0.isDataPath }) {
             throw invalid("now: \"\(path)\" is not a data path such as \"timer.ends\".")
         }
         if let (outer, inner) = paths.lazy.flatMap({ outer in paths.lazy.filter { $0.hasPrefix(outer + ".") }.map { (outer, $0) } }).first {
