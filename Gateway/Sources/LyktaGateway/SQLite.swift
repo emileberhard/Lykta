@@ -13,22 +13,60 @@ enum SQLValue: Sendable, Hashable {
     case blob([UInt8])
 }
 
-protocol SQLBindable {
+protocol SQLConvertible {
+    static func from(_ value: SQLValue) -> Self?
     var sqlValue: SQLValue { get }
 }
 
-extension String: SQLBindable { var sqlValue: SQLValue { .text(self) } }
-extension Int64: SQLBindable { var sqlValue: SQLValue { .integer(self) } }
-extension Int: SQLBindable { var sqlValue: SQLValue { .integer(Int64(self)) } }
-extension Double: SQLBindable { var sqlValue: SQLValue { .real(self) } }
-extension Bool: SQLBindable { var sqlValue: SQLValue { .integer(self ? 1 : 0) } }
-extension UUID: SQLBindable { var sqlValue: SQLValue { .text(uuidString) } }
-extension [UInt8]: SQLBindable { var sqlValue: SQLValue { .blob(self) } }
-extension Optional: SQLBindable where Wrapped: SQLBindable {
+extension String: SQLConvertible {
+    static func from(_ value: SQLValue) -> String? { if case let .text(text) = value { text } else { nil } }
+    var sqlValue: SQLValue { .text(self) }
+}
+
+extension Int64: SQLConvertible {
+    static func from(_ value: SQLValue) -> Int64? { if case let .integer(integer) = value { integer } else { nil } }
+    var sqlValue: SQLValue { .integer(self) }
+}
+
+extension Int: SQLConvertible {
+    static func from(_ value: SQLValue) -> Int? { Int64.from(value).map { Int($0) } }
+    var sqlValue: SQLValue { .integer(Int64(self)) }
+}
+
+extension Double: SQLConvertible {
+    static func from(_ value: SQLValue) -> Double? {
+        switch value {
+        case let .real(real): real
+        case let .integer(integer): Double(integer)
+        case .null, .text, .blob: nil
+        }
+    }
+
+    var sqlValue: SQLValue { .real(self) }
+}
+
+extension Bool: SQLConvertible {
+    static func from(_ value: SQLValue) -> Bool? { Int64.from(value).map { $0 != 0 } }
+    var sqlValue: SQLValue { .integer(self ? 1 : 0) }
+}
+
+extension UUID: SQLConvertible {
+    static func from(_ value: SQLValue) -> UUID? { String.from(value).flatMap { UUID(uuidString: $0) } }
+    var sqlValue: SQLValue { .text(uuidString) }
+}
+
+extension [UInt8]: SQLConvertible {
+    static func from(_ value: SQLValue) -> [UInt8]? { if case let .blob(bytes) = value { bytes } else { nil } }
+    var sqlValue: SQLValue { .blob(self) }
+}
+
+extension Optional: SQLConvertible where Wrapped: SQLConvertible {
+    static func from(_ value: SQLValue) -> Wrapped?? { value == .null ? .some(nil) : Wrapped.from(value).map { .some($0) } }
     var sqlValue: SQLValue { self?.sqlValue ?? .null }
 }
 
-extension SQLBindable where Self: RawRepresentable<String> {
+extension SQLConvertible where Self: RawRepresentable<String> {
+    static func from(_ value: SQLValue) -> Self? { String.from(value).flatMap { Self(rawValue: $0) } }
     var sqlValue: SQLValue { .text(rawValue) }
 }
 
@@ -45,54 +83,13 @@ struct Row: Sendable {
         self.values = values
     }
 
-    subscript(column: String) -> SQLValue { values[column] ?? .null }
-
-    func string(_ column: String) throws -> String {
-        guard case let .text(value) = self[column] else { throw mismatch(column) }
-        return value
-    }
-
-    func optionalString(_ column: String) throws -> String? {
-        self[column] == .null ? nil : try string(column)
-    }
-
-    func blob(_ column: String) throws -> [UInt8] {
-        guard case let .blob(value) = self[column] else { throw mismatch(column) }
-        return value
-    }
-
-    func text<T>(_ column: String, as parse: (String) -> T?) throws -> T {
-        guard let value = parse(try string(column)) else { throw mismatch(column) }
-        return value
-    }
-
-    func optionalText<T>(_ column: String, as parse: (String) -> T?) throws -> T? {
-        self[column] == .null ? nil : try text(column, as: parse)
-    }
-
-    func integer(_ column: String) throws -> Int64 {
-        guard case let .integer(value) = self[column] else { throw mismatch(column) }
-        return value
-    }
-
-    func optionalInteger(_ column: String) throws -> Int64? {
-        self[column] == .null ? nil : try integer(column)
-    }
-
-    func optionalReal(_ column: String) throws -> Double? {
-        self[column] == .null ? nil : try real(column)
-    }
-
-    func real(_ column: String) throws -> Double {
-        switch self[column] {
-        case let .real(value): value
-        case let .integer(value): Double(value)
-        case .null, .text, .blob: throw mismatch(column)
+    subscript<Value: SQLConvertible>(column: String) -> Value {
+        get throws {
+            guard let value = Value.from(values[column] ?? .null) else {
+                throw SQLiteError(code: SQLITE_MISMATCH, message: "Unexpected value in column \(column)")
+            }
+            return value
         }
-    }
-
-    private func mismatch(_ column: String) -> SQLiteError {
-        SQLiteError(code: SQLITE_MISMATCH, message: "Unexpected value in column \(column)")
     }
 }
 
@@ -118,11 +115,11 @@ final class Database {
         try check(sqlite3_exec(handle, sql, nil, nil, nil))
     }
 
-    func run(_ sql: String, _ values: any SQLBindable...) throws {
+    func run(_ sql: String, _ values: any SQLConvertible...) throws {
         _ = try rows(sql, values)
     }
 
-    func query(_ sql: String, _ values: any SQLBindable...) throws -> [Row] {
+    func query(_ sql: String, _ values: any SQLConvertible...) throws -> [Row] {
         try rows(sql, values)
     }
 
@@ -138,7 +135,7 @@ final class Database {
         }
     }
 
-    private func rows(_ sql: String, _ values: [any SQLBindable]) throws -> [Row] {
+    private func rows(_ sql: String, _ values: [any SQLConvertible]) throws -> [Row] {
         var statement: OpaquePointer?
         try check(sqlite3_prepare_v2(handle, sql, -1, &statement, nil))
         defer { sqlite3_finalize(statement) }

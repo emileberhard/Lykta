@@ -6,45 +6,59 @@ import Crypto
 #endif
 import LyktaCore
 
-extension PushToken: SQLBindable {
+extension PushToken: SQLConvertible {
+    static func from(_ value: SQLValue) -> PushToken? { String.from(value).flatMap { PushToken(hex: $0) } }
     var sqlValue: SQLValue { .text(description) }
 }
 
-extension PushEnvironment: SQLBindable {}
-extension ObservedState: SQLBindable {}
-extension DeliveryState: SQLBindable {}
-extension Name: SQLBindable {}
-extension Activity.Phase: SQLBindable {}
-extension NotificationSettings.Authorization: SQLBindable {}
-extension NotificationSettings.AlertStyle: SQLBindable {}
+extension Version: SQLConvertible {
+    static func from(_ value: SQLValue) -> Version? { String.from(value).flatMap { Version($0) } }
+    var sqlValue: SQLValue { .text(description) }
+}
+
+extension JSONValue: SQLConvertible {
+    static func from(_ value: SQLValue) -> JSONValue? { String.from(value).flatMap { try? JSONValue(stored: $0) } }
+    var sqlValue: SQLValue { .text(String(decoding: json, as: UTF8.self)) }
+}
+
+extension PushEnvironment: SQLConvertible {}
+extension ObservedState: SQLConvertible {}
+extension DeliveryState: SQLConvertible {}
+extension Name: SQLConvertible {}
+extension MediaID: SQLConvertible {}
+extension Medium.Kind: SQLConvertible {}
+extension WidgetLayout.Family: SQLConvertible {}
+extension Activity.Phase: SQLConvertible {}
+extension NotificationSettings.Authorization: SQLConvertible {}
+extension NotificationSettings.AlertStyle: SQLConvertible {}
 
 extension ActionRecord {
     init(_ row: Row) throws {
-        seq = try row.integer("seq")
-        target = if let name = try row.optionalText("activity", as: Name.init(rawValue:)) {
+        seq = try row["seq"]
+        target = if let name = try row["activity"] as Name? {
             .activity(name)
         } else {
-            .widget(try row.text("widget", as: Name.init(rawValue:)))
+            .widget(try row["widget"])
         }
-        input = if let button = try row.optionalString("button") {
+        input = if let button = try row["button"] as String? {
             .button(button)
         } else {
-            .toggle(try row.string("toggle"), isOn: try row.integer("is_on") != 0)
+            .toggle(try row["toggle"], isOn: try row["is_on"])
         }
-        at = Date(timeIntervalSince1970: Double(try row.integer("at")))
+        at = Date(timeIntervalSince1970: try row["at"])
     }
 }
 
 extension StoredEvent {
     init(_ row: Row) throws {
-        seq = try row.integer("seq")
-        device = try row.text("device_id", as: UUID.init(uuidString:))
-        activity = try row.optionalText("activity_id", as: UUID.init(uuidString:))
-        source = try row.string("source")
-        name = try row.string("name")
-        at = Date(timeIntervalSince1970: Double(try row.integer("at")) / 1000)
-        receivedAt = Date(timeIntervalSince1970: Double(try row.integer("received_at")) / 1000)
-        detail = try JSONValue(stored: row.string("detail"))
+        seq = try row["seq"]
+        device = try row["device_id"]
+        activity = try row["activity_id"]
+        source = try row["source"]
+        name = try row["name"]
+        at = Date(timeIntervalSince1970: (try row["at"] as Double) / 1000)
+        receivedAt = Date(timeIntervalSince1970: (try row["received_at"] as Double) / 1000)
+        detail = try row["detail"]
     }
 }
 
@@ -136,12 +150,12 @@ actor Store {
             guard let row = try db.query("SELECT bundle_instance FROM devices WHERE id = ?", device.id).first else {
                 throw APIError.unauthorized
             }
-            let previous = try row.optionalText("bundle_instance", as: UUID.init(uuidString:))
+            let previous: UUID? = try row["bundle_instance"]
             let notifications = report.notifications
             try db.run("""
                 UPDATE devices SET push_token = COALESCE(?, push_token), app_version = ?, layout_version = ?, bundle_instance = ?,
                   notification_authorization = ?, alert_style = ? WHERE id = ?
-                """, report.pushToStartToken, report.appVersion, report.layoutVersion?.description, report.bundleInstance,
+                """, report.pushToStartToken, report.appVersion, report.layoutVersion, report.bundleInstance,
                        notifications?.authorization, notifications?.alertStyle, device.id)
             switch notifications?.registration {
             case .pending: break
@@ -152,14 +166,14 @@ actor Store {
             case nil:
                 try db.run("UPDATE devices SET notification_token = NULL, notification_error = NULL WHERE id = ?", device.id)
             }
-            let reported = Self.text(.array(report.activities.map { .string($0.id.uuidString) }))
+            let reported = JSONValue.array(report.activities.map { .string($0.id.uuidString) })
             let isNewInstall = previous != nil && previous != report.bundleInstance
             var abandoned: [JSONValue] = []
             if isNewInstall {
                 abandoned = try db.query("""
                     UPDATE activities SET phase = 'ended', ended_at = ?, error = 'The app was reinstalled or updated.'
                       WHERE device_id = ? AND phase != 'ended' AND id NOT IN (SELECT value FROM json_each(?)) RETURNING id
-                    """, now, device.id, reported).map { .string(try $0.text("id", as: UUID.init(uuidString:)).uuidString) }
+                    """, now, device.id, reported).map { .string(try $0["id"]) }
             }
             var tombstones: [UUID] = []
             for observed in report.activities {
@@ -170,7 +184,7 @@ actor Store {
                       device_state = ?, phase = CASE WHEN ? THEN 'ended' ELSE phase END,
                       ended_at = CASE WHEN ? THEN COALESCE(ended_at, ?) ELSE ended_at END WHERE id = ? AND device_id = ?
                       RETURNING phase
-                    """, observed.state, now, observed.state, gone, gone, now, observed.id, device.id).first?.text("phase", as: Activity.Phase.init(rawValue:))
+                    """, observed.state, now, observed.state, gone, gone, now, observed.id, device.id).first.map { try $0["phase"] as Activity.Phase }
                 if phase == .ended, !gone { tombstones.append(observed.id) }
             }
             let token = Self.describe(report.pushToStartToken, previous: device.pushToken)
@@ -233,7 +247,7 @@ actor Store {
             try db.run("""
                 INSERT INTO parts (device_id, name, node) VALUES (?, ?, ?)
                   ON CONFLICT(device_id, name) DO UPDATE SET node = excluded.node
-                """, device.id, name, Self.text(expanded))
+                """, device.id, name, expanded)
             try record("part.put", device: device.id, activity: nil,
                        ["name": .string(name.rawValue), "fingerprint": .string(fingerprint(expanded.json))])
             return (SavedPart(name: name, node: expanded), !exists)
@@ -243,8 +257,8 @@ actor Store {
     func parts(_ device: Device) throws -> JSONValue {
         var parts: [String: JSONValue] = [:]
         for row in try db.query("SELECT name, node FROM parts WHERE device_id = ? ORDER BY name", device.id) {
-            let name = try row.text("name", as: Name.init(rawValue:))
-            parts[name.rawValue] = try JSONValue(stored: row.string("node"))
+            let name: Name = try row["name"]
+            parts[name.rawValue] = try row["node"]
         }
         return .object(parts)
     }
@@ -254,7 +268,7 @@ actor Store {
             guard let row = try db.query("DELETE FROM parts WHERE device_id = ? AND name = ? RETURNING node", device.id, name).first else {
                 throw APIError(.notFound, "No saved part has the name \(name).")
             }
-            let node = try JSONValue(stored: row.string("node"))
+            let node: JSONValue = try row["node"]
             try record("part.delete", device: device.id, activity: nil,
                        ["name": .string(name.rawValue), "fingerprint": .string(fingerprint(node.json))])
         }
@@ -265,13 +279,13 @@ actor Store {
         var saved: SavedParts = [:]
         if !references.isEmpty {
             let requested = JSONValue.array(references.map { .string($0.rawValue) })
-            for row in try db.query("SELECT name, node FROM parts WHERE device_id = ? AND name IN (SELECT value FROM json_each(?))", device.id, Self.text(requested)) {
-                saved[try row.text("name", as: Name.init(rawValue:))] = try JSONValue(stored: row.string("node"))
+            for row in try db.query("SELECT name, node FROM parts WHERE device_id = ? AND name IN (SELECT value FROM json_each(?))", device.id, requested) {
+                saved[try row["name"]] = try row["node"]
             }
         }
         do { return try expand(saved) } catch {
             guard !references.isSubset(of: saved.keys) else { throw APIError(.invalidLayout, error.description) }
-            let names = try db.query("SELECT name FROM parts WHERE device_id = ? ORDER BY name", device.id).map { try $0.string("name") }
+            let names: [String] = try db.query("SELECT name FROM parts WHERE device_id = ? ORDER BY name", device.id).map { try $0["name"] }
             throw APIError(.invalidLayout, error.description + (names.isEmpty ? "; no parts are saved" : "; saved parts: " + names.joined(separator: ", ")))
         }
     }
@@ -326,7 +340,7 @@ actor Store {
         } catch let error as LayoutError { throw APIError(.invalidLayout, error.description) }
         try Self.admit(state, on: device)
         let content = try Self.encoded(state)
-        let alert = try request.alert.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+        let alert = try request.alert.map(Self.encoded)
         let staleAfter = request.staleAfter ?? current?.staleAfter
         let relevance = request.relevance ?? current?.relevance
         let endsAt = request.endAfter.map { now + $0 } ?? current?.endsAt
@@ -342,7 +356,7 @@ actor Store {
                 try db.run("""
                     UPDATE activities SET title = ?, layout = ?, data = ?, content = ?, stale_after = ?, ends_at = ?, relevance = ?,
                       alert = COALESCE(?, alert), urgent = MAX(urgent, ?), held_until = ?, revision = revision + 1, updated_at = ? WHERE id = ?
-                    """, title, Self.text(expandedLayout), Self.text(data), content, staleAfter, endsAt, relevance, alert, urgent,
+                    """, title, expandedLayout, data, content, staleAfter, endsAt, relevance, alert, urgent,
                            fresh ? 0 : current.heldUntil, now, id)
             } else {
                 stored = try current.contentState()
@@ -359,7 +373,7 @@ actor Store {
             try db.run("""
                 INSERT INTO activities (id, device_id, name, phase, title, layout, data, content, stale_after, ends_at, relevance, alert,
                   revision, delivery, created_at, updated_at) VALUES (?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?)
-                """, id, device.id, name, title, Self.text(expandedLayout), Self.text(data), content, staleAfter, endsAt, relevance, alert, now, now)
+                """, id, device.id, name, title, expandedLayout, data, content, staleAfter, endsAt, relevance, alert, now, now)
         }
         let activity = try self.activity(device, id: id)
         let size = try Self.measure(activity, contentState: stored, filled: filled, on: device, now: now)
@@ -442,10 +456,11 @@ actor Store {
                 AND activity_id IN (SELECT value FROM json_each(?))
                 AND json_type(detail, '$.fingerprint') = 'text' AND json_type(detail, '$.layoutReadable') IN ('true', 'false')
               GROUP BY activity_id, fingerprint
-            """, device.id, String(decoding: try JSONEncoder().encode(activities.map(\.id.uuidString)), as: UTF8.self))
+            """, device.id, JSONValue.array(activities.map { .string($0.id.uuidString) }))
         var observations: [UUID: [String: Bool]] = [:]
         for row in rows {
-            observations[try row.text("activity_id", as: UUID.init(uuidString:)), default: [:]][try row.string("fingerprint")] = try row.integer("readable") != 0
+            let activity: UUID = try row["activity_id"], fingerprint: String = try row["fingerprint"]
+            observations[activity, default: [:]][fingerprint] = try row["readable"]
         }
         return observations
     }
@@ -462,8 +477,8 @@ actor Store {
             let (request, drawing) = try prepareNotification(request, on: device)
             let canonical = request.canonical
             if let row = try db.query("SELECT * FROM notifications WHERE device_id = ? AND name = ?", device.id, name).first {
-                guard try row.string("request") == canonical else {
-                    throw APIError(.conflict, "Another notification already uses the name \(name) until \(Self.time(try row.integer("expires_at"))). "
+                guard try (row["request"] as String) == canonical else {
+                    throw APIError(.conflict, "Another notification already uses the name \(name) until \(Self.date(try row["expires_at"]).ISO8601Format()). "
                                    + "Give each event its own name, and repeat a request only to retry it.")
                 }
                 return false
@@ -473,7 +488,8 @@ actor Store {
             let recent = try db.query("SELECT count(*) AS n, min(created_at) AS oldest FROM notifications WHERE device_id = ? AND created_at > ?",
                                       device.id, now - 3600)
             if try count(recent) >= Self.maximumNotificationsPerHour {
-                let wait = max(1, Int(try recent[0].integer("oldest")) + 3600 - now)
+                let oldest: Int = try recent[0]["oldest"]
+                let wait = max(1, oldest + 3600 - now)
                 var error = APIError(.tooManyNotifications, "This phone got \(Self.maximumNotificationsPerHour) notifications in the last hour. "
                                      + "Send the next one in \(wait) seconds, or combine updates into one notification or a Live Activity.")
                 error.retryAfter = wait
@@ -485,7 +501,7 @@ actor Store {
                 INSERT INTO notifications (id, device_id, name, request, state, created_at, expires_at) VALUES (?, ?, ?, ?, 'queued', ?, ?)
                 """, id, device.id, name, canonical, now, now + Self.notificationLifetime)
             for reference in request.references {
-                try db.run("UPDATE media SET used_at = ? WHERE id = ?", now, reference.id.rawValue)
+                try db.run("UPDATE media SET used_at = ? WHERE id = ?", now, reference.id)
             }
             let sound = switch request.sound {
             case nil: "none"
@@ -517,10 +533,10 @@ actor Store {
             try checkReferences(of: request, on: device)
             _ = try Self.payloadBytes(of: request, id: UUID(), drawing: drawing)
             func bytes(_ id: MediaID) throws -> [UInt8] {
-                guard let row = try db.query("SELECT bytes FROM media WHERE id = ? AND device_id = ?", id.rawValue, device.id).first else {
+                guard let row = try db.query("SELECT bytes FROM media WHERE id = ? AND device_id = ?", id, device.id).first else {
                     throw APIError(.invalidRequest, "\(id) is not a medium of this phone.")
                 }
-                return try row.blob("bytes")
+                return try row["bytes"]
             }
             let avatar: RenderInput.Avatar? = switch request.sender.avatar {
             case let .drawing(node)?: .drawing(node)
@@ -533,11 +549,11 @@ actor Store {
 
     private func checkReferences(of request: NotificationRequest, on device: Device) throws {
         for reference in request.references {
-            guard let medium = try db.query("SELECT kind FROM media WHERE id = ? AND device_id = ?", reference.id.rawValue, device.id).first else {
+            guard let medium = try db.query("SELECT kind FROM media WHERE id = ? AND device_id = ?", reference.id, device.id).first else {
                 throw APIError(.invalidRequest, "\(reference.path) is \(reference.id), which this phone has not uploaded or the gateway removed "
                                + "a day after its last use. Upload the file with POST /v1/media and use the id it returns.")
             }
-            guard try medium.string("kind") == reference.kind.rawValue else {
+            guard try (medium["kind"] as Medium.Kind) == reference.kind else {
                 throw APIError(.invalidRequest, "\(reference.path) must be \(reference.kind == .image ? "an image" : "a sound"); "
                                + "\(reference.id) is \(reference.kind == .image ? "a sound" : "an image").")
             }
@@ -600,20 +616,20 @@ actor Store {
         return try db.transaction {
             try db.run("DELETE FROM media WHERE device_id = ? AND used_at <= ?", device.id, now - Self.mediaRetention)
             if let row = try db.query("SELECT id FROM media WHERE device_id = ? AND hash = ?", device.id, hash).first {
-                let id = try row.text("id", as: MediaID.init(rawValue:))
-                try db.run("UPDATE media SET used_at = ? WHERE id = ?", now, id.rawValue)
+                let id: MediaID = try row["id"]
+                try db.run("UPDATE media SET used_at = ? WHERE id = ?", now, id)
                 return (MediumStatus(id: id, type: medium.kind, durationSeconds: medium.seconds), false)
             }
-            let stored = try db.query("SELECT coalesce(sum(length(bytes)), 0) AS total FROM media WHERE device_id = ?", device.id)[0].integer("total")
-            guard Int(stored) + bytes.count <= Self.maximumMediaBytesPerDevice else {
-                throw APIError(.payloadTooLarge, "This phone's media would take \(Self.megabytes(Int(stored) + bytes.count)) MiB; the gateway keeps at most "
+            let stored: Int = try db.query("SELECT coalesce(sum(length(bytes)), 0) AS total FROM media WHERE device_id = ?", device.id)[0]["total"]
+            guard stored + bytes.count <= Self.maximumMediaBytesPerDevice else {
+                throw APIError(.payloadTooLarge, "This phone's media would take \(Self.megabytes(stored + bytes.count)) MiB; the gateway keeps at most "
                                + "\(Self.maximumMediaBytesPerDevice >> 20) MiB per phone, each file until a day after its last upload or use. "
                                + "Reuse the ids of files you uploaded, or send smaller files.")
             }
             let id = MediaID.random()
             try db.run("""
                 INSERT INTO media (id, device_id, hash, kind, content_type, bytes, used_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, id.rawValue, device.id, hash, medium.kind.rawValue, medium.contentType, bytes, now)
+                """, id, device.id, hash, medium.kind, medium.contentType, bytes, now)
             try record("media.put", device: device.id, activity: nil, [
                 "media": .string(id.rawValue), "type": .string(medium.kind.rawValue), "bytes": .number(Double(bytes.count)),
                 "durationSeconds": medium.seconds.map(JSONValue.number) ?? .null, "fingerprint": .string(String(hash.prefix(16))),
@@ -628,17 +644,17 @@ actor Store {
                                          id, Self.hash(token), now).first else {
                 throw APIError(.unauthorized, "The notification is unknown, expired or belongs to another push.")
             }
-            let request = try JSONDecoder().decode(NotificationRequest.self, from: Data(try row.string("request").utf8))
-            let device = try row.text("device_id", as: UUID.init(uuidString:))
+            let request = try NotificationRequest(stored: row["request"])
+            let device: UUID = try row["device_id"]
             guard request.references.contains(where: { $0.id == mediaID }),
-                  let medium = try db.query("SELECT bytes, content_type FROM media WHERE id = ? AND device_id = ?", mediaID.rawValue, device).first else {
+                  let medium = try db.query("SELECT bytes, content_type FROM media WHERE id = ? AND device_id = ?", mediaID, device).first else {
                 throw APIError(.notFound, "The notification has no medium \(mediaID).")
             }
-            let bytes = try medium.blob("bytes")
+            let bytes: [UInt8] = try medium["bytes"]
             try record("notification.media", source: "app", device: device, activity: nil, [
                 "notification": .string(id.uuidString), "media": .string(mediaID.rawValue), "bytes": .number(Double(bytes.count)),
             ])
-            return (bytes, try medium.string("content_type"))
+            return (bytes, try medium["content_type"])
         }
     }
 
@@ -648,12 +664,12 @@ actor Store {
                                          id, Self.hash(token), now).first else {
                 throw APIError(.unauthorized, "The notification is unknown, expired or belongs to another push.")
             }
-            guard try row.optionalString("phone") == nil else { return }
+            guard try (row["phone"] as String?) == nil else { return }
             let json = try JSONEncoder().encode(report)
             try db.run("UPDATE notifications SET phone = ?, state = 'received', error = NULL WHERE id = ?", String(decoding: json, as: UTF8.self), id)
-            try record("notification.received", source: "app", device: try row.text("device_id", as: UUID.init(uuidString:)), activity: nil,
+            try record("notification.received", source: "app", device: try row["device_id"], activity: nil,
                        try JSONDecoder().decode([String: JSONValue].self, from: json).merging([
-                           "notification": .string(id.uuidString), "name": .string(try row.string("name")),
+                           "notification": .string(id.uuidString), "name": .string(try row["name"]),
                        ].merging(avatarFailure.map { ["avatarFailure": JSONValue.string($0.rawValue)] } ?? [:]) { $1 }) { $1 })
         }
     }
@@ -667,14 +683,12 @@ actor Store {
 
     private func record(_ event: String, notifications: [Row]) throws {
         for row in notifications {
-            let id = try row.text("id", as: UUID.init(uuidString:))
-            try record(event, device: row.text("device_id", as: UUID.init(uuidString:)), activity: nil,
-                       ["notification": .string(id.uuidString), "name": .string(try row.string("name"))])
+            try record(event, device: row["device_id"], activity: nil, ["notification": .string(row["id"]), "name": .string(row["name"])])
         }
     }
 
     private func notificationStatus(_ row: Row, of device: Device) throws -> NotificationStatus {
-        let state: NotificationStatus.State = switch try row.string("state") {
+        let state: NotificationStatus.State = switch try row["state"] as String {
         case "queued", "sending": .queued
         case "sent": .sent
         case "received": .received
@@ -682,11 +696,11 @@ actor Store {
         case "unknown": .unknown
         case let other: throw SQLiteError(code: 0, message: "notification state \(other) is not one the gateway writes")
         }
-        return NotificationStatus(name: try row.text("name", as: Name.init(rawValue:)), state: state, error: try row.optionalString("error"),
-                                  phone: try row.optionalString("phone").map { try JSONDecoder().decode(NotificationReport.self, from: Data($0.utf8)) },
+        return NotificationStatus(name: try row["name"], state: state, error: try row["error"],
+                                  phone: try (row["phone"] as String?).map(NotificationReport.init(stored:)),
                                   banners: NotificationStatus.Banners(device.notifications?.alertStyle),
-                                  createdAt: Date(timeIntervalSince1970: Double(try row.integer("created_at"))),
-                                  expires: Date(timeIntervalSince1970: Double(try row.integer("expires_at"))))
+                                  createdAt: Date(timeIntervalSince1970: try row["created_at"]),
+                                  expires: Date(timeIntervalSince1970: try row["expires_at"]))
     }
 
     private static func draws(_ required: Version, on device: Device) -> String? {
@@ -761,7 +775,7 @@ actor Store {
                 let updated = try Activity(db.query("""
                     UPDATE activities SET data = ?, content = ?, revision = revision + 1, answer_at = ?, held_until = ?, updated_at = ?, tapped_at = ?
                       WHERE id = ? RETURNING *
-                    """, Self.text(changed), Self.encoded(state), press.stamp, applied ? now + Self.tapAnswerHold : 0, now, now, activity.id)[0])
+                    """, changed, Self.encoded(state), press.stamp, applied ? now + Self.tapAnswerHold : 0, now, now, activity.id)[0])
                 _ = try Self.measure(updated, contentState: state, filled: filled, on: device, now: now)
                 fingerprint = state.fingerprint
                 pressed = (updated, press)
@@ -832,8 +846,7 @@ actor Store {
         let rows = try db.query("""
             SELECT paths FROM actions WHERE device_id = ? AND seq > ? AND \(column) = ? AND paths IS NOT NULL
             """, device.id, cursor, id)
-        let decoder = JSONDecoder()
-        let paths = Set(try rows.flatMap { try decoder.decode([String].self, from: Data($0.string("paths").utf8)) })
+        let paths = Set(try rows.flatMap { try [String](stored: $0["paths"]) })
         if partial, let path = paths.first(where: { (try? current.value(at: $0)) != nil && (try? data.value(at: $0)) == nil }) {
             throw APIError(.conflict, "A later press changed \"\(path)\". Read it again before replacing its parent.")
         }
@@ -846,7 +859,7 @@ actor Store {
     }
 
     func latestAction(_ device: Device) throws -> Int64 {
-        try db.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM actions WHERE device_id = ?", device.id)[0].integer("seq")
+        try db.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM actions WHERE device_id = ?", device.id)[0]["seq"]
     }
 
     func recover(now: Int) throws {
@@ -876,8 +889,8 @@ actor Store {
                 SELECT id, device_id FROM activities a WHERE phase = 'live' AND delivery = 'accepted' AND device_state IS NULL
                   AND created_at <= ? AND NOT EXISTS (SELECT 1 FROM events WHERE device_id = a.device_id AND activity_id = a.id AND name = 'activity.unseen')
                 """, now - 60) {
-                try record("activity.unseen", device: try row.text("device_id", as: UUID.init(uuidString:)),
-                           activity: try row.text("id", as: UUID.init(uuidString:)),
+                try record("activity.unseen", device: try row["device_id"],
+                           activity: try row["id"],
                            ["reason": .string("""
                                Apple accepted the start over a minute ago, but the phone has not reported the activity. \
                                iOS drops starts when the app's push-to-start budget is spent or Live Activities are off.
@@ -917,7 +930,7 @@ actor Store {
     }
 
     func events(device: UUID?, after: Int64?, limit: Int) throws -> [StoredEvent] {
-        if let after, after > (try db.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM sqlite_sequence WHERE name = 'events'")[0].integer("seq")) {
+        if let after, after > (try db.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM sqlite_sequence WHERE name = 'events'")[0]["seq"] as Int64) {
             throw APIError(.invalidRequest, "after is newer than the newest event; read without after to start again.")
         }
         let rows = switch (device, after) {
@@ -963,18 +976,18 @@ actor Store {
                   FROM notifications n JOIN devices d ON d.id = n.device_id
                   WHERE n.state = 'queued' AND n.retry_at <= ? AND d.notification_token IS NOT NULL ORDER BY n.retry_at, n.created_at LIMIT ?
                 """, now, free).map { row in
-                let id = try row.text("id", as: UUID.init(uuidString:))
+                let id: UUID = try row["id"]
                 let fetchToken = Self.token("lykta_fetch_")
-                let device = try row.text("environment", as: PushEnvironment.init(rawValue:))
-                let token = try row.text("notification_token", as: PushToken.init(hex:))
-                let moved = try row.optionalString("moved_notification_token_hash") == Self.hash(token.description)
+                let device: PushEnvironment = try row["environment"]
+                let token: PushToken = try row["notification_token"]
+                let moved = try (row["moved_notification_token_hash"] as String?) == Self.hash(token.description)
                 try db.run("UPDATE notifications SET state = 'sending', in_flight = 1, token_hash = ? WHERE id = ?", Self.hash(fetchToken), id)
                 return Job.notification(NotificationJob(
-                    id: id, deviceID: try row.text("device_id", as: UUID.init(uuidString:)), name: try row.text("name", as: Name.init(rawValue:)),
-                    request: try JSONDecoder().decode(NotificationRequest.self, from: Data(try row.string("request").utf8)),
+                    id: id, deviceID: try row["device_id"], name: try row["name"],
+                    request: try NotificationRequest(stored: row["request"]),
                     environment: moved ? device.other : device,
                     token: token, tokenMoved: moved, fetchToken: fetchToken,
-                    expiresAt: Int(try row.integer("expires_at"))))
+                    expiresAt: try row["expires_at"]))
             }
             jobs += try claimWidgets(now: now, limit: free - jobs.count)
             guard jobs.count < free else { return jobs }
@@ -994,9 +1007,9 @@ actor Store {
             jobs += try rows.map { row in
                 let activity = try Activity(row)
                 try db.run("UPDATE activities SET in_flight = 1, last_sent_at = ?, alert = NULL, urgent = 0 WHERE id = ?", now, activity.id)
-                let device = try row.text("environment", as: PushEnvironment.init(rawValue:))
-                let token = try row.optionalText("push_token", as: PushToken.init(hex:))
-                let movedHash = try row.optionalString("moved_push_token_hash")
+                let device: PushEnvironment = try row["environment"]
+                let token: PushToken? = try row["push_token"]
+                let movedHash: String? = try row["moved_push_token_hash"]
                 let moved = token.map { Self.hash($0.description) == movedHash } ?? false
                 let reason: ActivityJob.PriorityReason? = if activity.phase != .live { nil }
                     else if activity.revision == activity.sentRevision { .refresh }
@@ -1007,7 +1020,7 @@ actor Store {
                 return Job.activity(ActivityJob(activity: activity, claimedAt: now, priorityReason: reason,
                                                 environment: activity.phase == .starting ? (moved ? device.other : device) : activity.channelEnvironment ?? device,
                                                 pushToken: token, tokenMoved: moved,
-                                                layoutVersion: try row.optionalText("layout_version", as: Version.init)))
+                                                layoutVersion: try row["layout_version"]))
             }
             return jobs
         }
@@ -1034,11 +1047,11 @@ actor Store {
             SELECT DISTINCT COALESCE(a.channel_environment, d.environment) AS environment
               FROM activities a JOIN devices d ON d.id = a.device_id
               WHERE a.phase IN ('starting', 'live')
-            """).map { try $0.text("environment", as: PushEnvironment.init(rawValue:)) })
+            """).map { try $0["environment"] as PushEnvironment })
     }
 
     func channels() throws -> Set<String> {
-        Set(try db.query("SELECT channel FROM activities WHERE channel IS NOT NULL").map { try $0.string("channel") })
+        Set(try db.query("SELECT channel FROM activities WHERE channel IS NOT NULL").map { try $0["channel"] as String })
     }
 
     func finish(_ job: Job, _ attempt: Attempt, now: Int) throws {
@@ -1063,7 +1076,7 @@ actor Store {
                 try db.run("""
                     UPDATE notifications SET state = 'queued', token_hash = NULL, retry_at = ?, failures = failures + 1, error = ?
                       WHERE id = ? AND state = 'sending'
-                    """, now + Self.retryDelay(after: Int(try row.integer("failures"))), error, job.id)
+                    """, now + Self.retryDelay(after: try row["failures"]), error, job.id)
             case let .failed(error, clearsPushToken):
                 try db.run("UPDATE notifications SET state = 'failed', error = ? WHERE id = ? AND state = 'sending'", error, job.id)
                 if clearsPushToken, try !db.query("UPDATE devices SET notification_token = NULL WHERE id = ? AND notification_token = ? RETURNING id",
@@ -1071,9 +1084,8 @@ actor Store {
                     for waiting in try db.query("""
                         UPDATE notifications SET state = 'failed', error = ? WHERE device_id = ? AND state = 'queued' RETURNING id, name
                         """, error, job.deviceID) {
-                        let id = try waiting.text("id", as: UUID.init(uuidString:))
                         try record("notification.failed", device: job.deviceID, activity: nil,
-                                   ["notification": .string(id.uuidString), "name": .string(try waiting.string("name")), "error": .string(error)])
+                                   ["notification": .string(waiting["id"]), "name": .string(waiting["name"]), "error": .string(error)])
                     }
                 }
             case .wrongEnvironment:
@@ -1103,7 +1115,7 @@ actor Store {
         try db.transaction {
             guard try !db.query("UPDATE activities SET in_flight = 0 WHERE id = ? RETURNING id", id).isEmpty else { return }
             try record(phase.pushEvent, device: job.activity.deviceID, activity: id, attempt.detail.merging(outcome.record) { $1 })
-            let alert = try job.activity.alert.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+            let alert = try job.activity.alert.map(Self.encoded)
             switch (phase, outcome) {
             case let (_, .retry(error, throttled)):
                 try db.run("""
@@ -1167,8 +1179,8 @@ actor Store {
         }
     }
 
-    private static func encoded(_ state: LyktaActivity.ContentState) throws -> String {
-        String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+    private static func encoded(_ value: some Encodable) throws -> String {
+        String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
     }
 
     private static func admit(_ state: LyktaActivity.ContentState, on device: Device) throws {
@@ -1226,10 +1238,6 @@ actor Store {
         }
     }
 
-    private static func time(_ seconds: Int64) -> String {
-        Date(timeIntervalSince1970: Double(seconds)).ISO8601Format()
-    }
-
     private static func milliseconds(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
@@ -1242,22 +1250,22 @@ actor Store {
             """, hash).first else {
             return nil
         }
-        let notifications = try row.optionalText("notification_authorization", as: NotificationSettings.Authorization.init(rawValue:)).map {
-            let registration: NotificationSettings.Registration = if let token = try row.optionalText("notification_token", as: PushToken.init(hex:)) {
+        let notifications = try (row["notification_authorization"] as NotificationSettings.Authorization?).map {
+            let registration: NotificationSettings.Registration = if let token = try row["notification_token"] as PushToken? {
                 .registered(token)
-            } else if let error = try row.optionalString("notification_error") {
+            } else if let error = try row["notification_error"] as String? {
                 .failed(error)
             } else {
                 .pending
             }
-            return NotificationSettings(authorization: $0, alertStyle: try row.text("alert_style", as: NotificationSettings.AlertStyle.init(rawValue:)),
+            return NotificationSettings(authorization: $0, alertStyle: try row["alert_style"],
                                         registration: registration)
         }
-        return Device(id: try row.text("id", as: UUID.init(uuidString:)),
-                      environment: try row.text("environment", as: PushEnvironment.init(rawValue:)),
-                      pushToken: try row.optionalText("push_token", as: PushToken.init(hex:)),
-                      appVersion: try row.string("app_version"),
-                      layoutVersion: try row.optionalText("layout_version", as: Version.init),
+        return Device(id: try row["id"],
+                      environment: try row["environment"],
+                      pushToken: try row["push_token"],
+                      appVersion: try row["app_version"],
+                      layoutVersion: try row["layout_version"],
                       notifications: notifications)
     }
 
@@ -1274,11 +1282,7 @@ actor Store {
     }
 
     private func count(_ rows: [Row]) throws -> Int {
-        Int(try rows[0].integer("n"))
-    }
-
-    private static func text(_ value: JSONValue) -> String {
-        String(decoding: value.json, as: UTF8.self)
+        try rows[0]["n"]
     }
 
     private static func token(_ prefix: String) -> String {
@@ -1316,7 +1320,7 @@ extension Store {
     }
 
     func widgetDevice(token: String) throws -> UUID? {
-        try db.query("SELECT device_id FROM widget_phones WHERE token_hash = ?", Self.hash(token)).first?.text("device_id", as: UUID.init(uuidString:))
+        try db.query("SELECT device_id FROM widget_phones WHERE token_hash = ?", Self.hash(token)).first.map { try $0["device_id"] as UUID }
     }
 
     private func widget(_ device: Device, name: Name) throws -> Widget? {
@@ -1337,7 +1341,7 @@ extension Store {
               ON CONFLICT(device_id) DO UPDATE SET generation = generation + 1, error = NULL, failures = 0, retry_at = 0
               WHERE places_known = 0 OR EXISTS (SELECT 1 FROM widget_places WHERE widget_id = ?)
               RETURNING generation
-            """, device.id, Self.hash(Self.token("lykta_widget_")), id).first.map { Int(try $0.integer("generation")) }
+            """, device.id, Self.hash(Self.token("lykta_widget_")), id).first.map { try $0["generation"] as Int }
     }
 
     func putWidget(_ device: Device, name: Name, request: WidgetRequest, now: Int) throws -> (id: UUID, created: Bool) {
@@ -1356,8 +1360,8 @@ extension Store {
                       ON CONFLICT(id) DO UPDATE SET title = excluded.title, layout = excluded.layout, data = excluded.data,
                         content = excluded.content, requires = excluded.requires, stale_after = excluded.stale_after,
                         revision = excluded.revision, generation = excluded.generation, updated_at = excluded.updated_at
-                    """, id, device.id, name, title, Self.text(layout), Self.text(data), Self.text(content),
-                           requirement.version.description, staleAfter, revision, generation, now, now)
+                    """, id, device.id, name, title, layout, data, content,
+                           requirement.version, staleAfter, revision, generation, now, now)
             }
             try record("widget.put", device: device.id, activity: nil, [
                 "widget": .string(id.uuidString), "revision": .number(Double(revision)),
@@ -1426,17 +1430,17 @@ extension Store {
             guard let effects = buttons[name] else { throw APIError(.conflict, "The \(surface) no longer shows the button \(name).") }
             let changed = try Self.pressing { () throws(LayoutError) in try effects.applied(to: data, at: Self.date(now)) }
             let row = try db.query("INSERT INTO actions (id, device_id, \(column), button, at, paths) VALUES (?, ?, ?, ?, ?, ?) RETURNING seq",
-                                   action.id, device.id, target, name, now, Self.text(.array(effects.paths.map(JSONValue.string))))
+                                   action.id, device.id, target, name, now, JSONValue.array(effects.paths.map(JSONValue.string)))
             detail["button"] = .string(name)
-            return (changed, try row[0].integer("seq"))
+            return (changed, try row[0]["seq"])
         case let .toggle(path, isOn):
             guard toggles[path] != nil else { throw APIError(.conflict, "The \(surface) no longer shows the toggle \(path).") }
             let changed = try Self.pressing { () throws(LayoutError) in try data.replacing(path, with: .bool(isOn)) }
             let row = try db.query("INSERT INTO actions (id, device_id, \(column), toggle, is_on, at, paths) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
-                                   action.id, device.id, target, path, isOn, now, Self.text(.array([.string(path)])))
+                                   action.id, device.id, target, path, isOn, now, JSONValue.array([.string(path)]))
             detail["toggle"] = .string(path)
             detail["isOn"] = .bool(isOn)
-            return (changed, try row[0].integer("seq"))
+            return (changed, try row[0]["seq"])
         }
     }
 
@@ -1451,7 +1455,7 @@ extension Store {
             do { (_, content, requirement) = try Self.admitWidget(PreparedParts(widget.layout, saved: [:], for: .widget), data: changed, on: device) }
             catch let error as APIError where error.code == .invalidLayout { throw APIError(.conflict, error.message) }
             try db.run("UPDATE widgets SET data = ?, content = ?, requires = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
-                       Self.text(changed), Self.text(content), requirement.version.description, now, id)
+                       changed, content, requirement.version, now, id)
             detail["revision"] = .number(Double(widget.revision + 1))
         }
         try record("widget.action", device: device.id, activity: nil, detail)
@@ -1473,7 +1477,7 @@ extension Store {
         let widgets = try widgets(device.id)
         guard !widgets.isEmpty else { return [] }
         let phone = try widgetPhone(device.id)
-        let places = try Dictionary(grouping: widgetPlaces(device.id)) { try $0.text("widget_id", as: UUID.init(uuidString:)) }
+        let places = try Dictionary(grouping: widgetPlaces(device.id)) { try $0["widget_id"] as UUID }
         return try widgets.map { try Self.widgetStatus($0, device: device, phone: phone, places: places[$0.id] ?? [], now: now) }
     }
 
@@ -1507,10 +1511,10 @@ extension Store {
     }
 
     private static func widgetStatus(_ widget: Widget, device: Device, phone: Row, places: [Row], now: Int) throws -> WidgetStatus {
-        let families = try places.map { try $0.text("family", as: WidgetLayout.Family.init(rawValue:)) }
+        let families: [WidgetLayout.Family] = try places.map { try $0["family"] }
         let receipt = try places.compactMap { row -> WidgetStatus.Fetch? in
-            guard let revision = try row.optionalInteger("fetched_revision"), let at = try row.optionalInteger("fetched_at") else { return nil }
-            return WidgetStatus.Fetch(revision: Int(revision), at: date(Int(at)))
+            guard let revision = try row["fetched_revision"] as Int?, let at = try row["fetched_at"] as Int? else { return nil }
+            return WidgetStatus.Fetch(revision: revision, at: date(at))
         }.max { ($0.revision, $0.at) < ($1.revision, $1.at) }
         let delivery: WidgetStatus.Delivery
         var error: String?
@@ -1520,21 +1524,21 @@ extension Store {
             error = "This widget needs Lykta \(widget.requires) or later, and \(draws). Ask the user to update Lykta and open it once."
         } else if receipt?.revision == widget.revision {
             delivery = .fetched
-        } else if families.isEmpty, try phone.integer("places_known") != 0 {
+        } else if families.isEmpty, try phone["places_known"] {
             delivery = .notPlaced
         } else if let generation = widget.generation {
-            if try phone.optionalString("push_token") == nil {
+            if try (phone["push_token"] as String?) == nil {
                 delivery = .failed
-                error = try phone.optionalString("error") ?? "The phone has not shared its widget push token yet. Open Lykta on the phone."
-            } else if let failure = try phone.optionalString("error"), try phone.integer("retry_at") == 0 {
+                error = try (phone["error"] as String?) ?? "The phone has not shared its widget push token yet. Open Lykta on the phone."
+            } else if let failure = try phone["error"] as String?, try (phone["retry_at"] as Int) == 0 {
                 delivery = .failed
                 error = failure
-            } else if generation <= Int(try phone.integer("pushed_generation")) {
+            } else if try generation <= (phone["pushed_generation"] as Int) {
                 delivery = .accepted
             } else {
                 delivery = .pending
-                let pushed = Int(try phone.integer("pushed_at"))
-                let next = max(now, pushed == 0 ? now : pushed + Self.widgetPushInterval, Int(try phone.integer("retry_at")))
+                let pushed: Int = try phone["pushed_at"]
+                let next = max(now, pushed == 0 ? now : pushed + Self.widgetPushInterval, try phone["retry_at"])
                 nextPush = date(next)
             }
         } else {
@@ -1552,14 +1556,14 @@ extension Store {
 
     func reportWidgets(_ device: UUID, report: WidgetReport) throws {
         try db.transaction {
-            let latest = try widgetPhone(device).integer("report_sequence")
+            let latest: Int64 = try widgetPhone(device)["report_sequence"]
             guard report.sequence > latest else {
                 try record("widget.reportIgnored", device: device, activity: nil,
                            ["sequence": .number(Double(report.sequence)), "latest": .number(Double(latest))])
                 return
             }
             try db.run("UPDATE widget_phones SET report_sequence = ?, places_known = 1 WHERE device_id = ?", report.sequence, device)
-            try db.run("UPDATE devices SET layout_version = ? WHERE id = ?", report.layoutVersion.description, device)
+            try db.run("UPDATE devices SET layout_version = ? WHERE id = ?", report.layoutVersion, device)
             if let token = report.pushToken {
                 try db.run("UPDATE widget_phones SET push_token = ?, error = NULL, failures = 0, retry_at = 0 WHERE device_id = ? AND push_token IS NOT ?", token, device, token)
             }
@@ -1569,16 +1573,16 @@ extension Store {
             }
             var added = Set(report.places)
             for row in try widgetPlaces(device) {
-                let place = WidgetPlace(widget: try row.text("widget_id", as: UUID.init(uuidString:)), family: try row.text("family", as: WidgetLayout.Family.init(rawValue:)))
+                let place = WidgetPlace(widget: try row["widget_id"], family: try row["family"])
                 if added.remove(place) == nil {
-                    try db.run("DELETE FROM widget_places WHERE widget_id = ? AND family = ?", place.widget, place.family.rawValue)
+                    try db.run("DELETE FROM widget_places WHERE widget_id = ? AND family = ?", place.widget, place.family)
                     try recordPlace(place, placed: false)
                 }
             }
             for place in added {
                 let rows = try db.query("""
                     INSERT INTO widget_places (widget_id, family) SELECT id, ? FROM widgets WHERE device_id = ? AND id = ? RETURNING widget_id
-                    """, place.family.rawValue, device, place.widget)
+                    """, place.family, device, place.widget)
                 if !rows.isEmpty { try recordPlace(place, placed: true) }
             }
         }
@@ -1587,14 +1591,14 @@ extension Store {
 
     func widgetSummaries(_ device: UUID) throws -> [WidgetSummary] {
         try db.query("SELECT id, title, updated_at FROM widgets WHERE device_id = ? ORDER BY updated_at DESC, id", device).map {
-            try WidgetSummary(id: $0.text("id", as: UUID.init(uuidString:)), title: $0.string("title"), updatedAt: Self.date(Int($0.integer("updated_at"))))
+            try WidgetSummary(id: $0["id"], title: $0["title"], updatedAt: Self.date($0["updated_at"]))
         }
     }
 
     func fetchWidget(_ device: UUID, id: UUID, family: WidgetLayout.Family, have: Int?, layout: Version, now: Int) throws -> WidgetSnapshot? {
         let snapshot = try db.transaction {
             guard let widget = try widget(device, id: id) else { throw APIError(.widgetDeleted, "This widget was deleted. Choose another widget.") }
-            try db.run("UPDATE devices SET layout_version = ? WHERE id = ?", layout.description, device)
+            try db.run("UPDATE devices SET layout_version = ? WHERE id = ?", layout, device)
             let drawn = if layout >= widget.requires, case let .object(presentations) = widget.content {
                 presentations[family.rawValue] != nil
             } else {
@@ -1604,12 +1608,12 @@ extension Store {
                 INSERT INTO widget_places (widget_id, family, fetched_revision, fetched_at) VALUES (?, ?, ?, ?)
                   ON CONFLICT(widget_id, family) DO UPDATE SET fetched_revision = excluded.fetched_revision, fetched_at = excluded.fetched_at
                   WHERE excluded.fetched_revision IS NOT NULL
-                """, id, family.rawValue, drawn ? widget.revision : nil, drawn ? now : nil)
+                """, id, family, drawn ? widget.revision : nil, drawn ? now : nil)
             try record("widget.fetch", device: device, activity: nil,
                        ["widget": .string(id.uuidString), "revision": .number(Double(widget.revision)), "family": .string(family.rawValue), "drawn": .bool(drawn)])
             if drawn, have == widget.revision { return WidgetSnapshot?.none }
             return WidgetSnapshot(id: id, title: widget.title, revision: widget.revision,
-                                  staleAt: widget.staleAfter.map { Date(timeIntervalSince1970: Double(widget.updatedAt) + Double($0)) },
+                                  staleAt: widget.staleAfter.map { Self.date(widget.updatedAt + $0) },
                                   content: layout >= widget.requires ? .layout(widget.content) : .requires(widget.requires))
         }
         changes.notify()
@@ -1623,12 +1627,12 @@ extension Store {
                 AND (p.error IS NULL OR p.retry_at > 0) AND p.retry_at <= ? AND (p.pushed_at = 0 OR p.pushed_at <= ?)
               ORDER BY p.retry_at, p.pushed_at LIMIT ?
             """, now, now - Self.widgetPushInterval, limit).map { row in
-                let device = try row.text("device_id", as: UUID.init(uuidString:))
-                let token = try row.text("push_token", as: PushToken.init(hex:))
-                let moved = try row.optionalString("moved_push_token_hash") == Self.hash(token.description)
-                let environment = try row.text("environment", as: PushEnvironment.init(rawValue:))
+                let device: UUID = try row["device_id"]
+                let token: PushToken = try row["push_token"]
+                let moved = try (row["moved_push_token_hash"] as String?) == Self.hash(token.description)
+                let environment: PushEnvironment = try row["environment"]
                 try db.run("UPDATE widget_phones SET in_flight = 1 WHERE device_id = ?", device)
-                return .widgets(WidgetJob(deviceID: device, generation: Int(try row.integer("generation")), token: token,
+                return .widgets(WidgetJob(deviceID: device, generation: try row["generation"], token: token,
                                           environment: moved ? environment.other : environment, tokenMoved: moved))
             }
     }
@@ -1636,7 +1640,7 @@ extension Store {
     private func finish(_ job: WidgetJob, _ attempt: Attempt, now: Int) throws {
         try db.transaction {
             guard let row = try db.query("UPDATE widget_phones SET in_flight = 0 WHERE device_id = ? RETURNING push_token, failures", job.deviceID).first else { return }
-            guard try row.optionalString("push_token") == job.token.description else {
+            guard try (row["push_token"] as String?) == job.token.description else {
                 switch attempt.outcome {
                 case .accepted, .unknown: try db.run("UPDATE widget_phones SET pushed_at = ? WHERE device_id = ?", now, job.deviceID)
                 default: break
@@ -1652,7 +1656,7 @@ extension Store {
             case let .retry(message, _):
                 detail["outcome"] = .string("retry")
                 try db.run("UPDATE widget_phones SET failures = failures + 1, retry_at = ?, error = ? WHERE device_id = ?",
-                           now + Self.retryDelay(after: Int(try row.integer("failures"))), message, job.deviceID)
+                           now + Self.retryDelay(after: try row["failures"]), message, job.deviceID)
             case let .unknown(message):
                 try db.run("UPDATE widget_phones SET failures = failures + 1, pushed_at = ?, retry_at = ?, error = ? WHERE device_id = ?",
                            now, now + Self.widgetPushInterval, message, job.deviceID)

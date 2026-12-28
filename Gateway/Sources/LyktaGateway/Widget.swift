@@ -97,18 +97,18 @@ struct Widget: Sendable {
     let updatedAt: Int
 
     init(_ row: Row) throws {
-        id = try row.text("id", as: UUID.init(uuidString:))
-        name = try row.text("name", as: Name.init(rawValue:))
-        title = try row.string("title")
-        layout = try JSONValue(stored: row.string("layout"))
-        data = try JSONValue(stored: row.string("data"))
-        content = try JSONValue(stored: row.string("content"))
-        requires = try row.text("requires", as: Version.init)
-        staleAfter = try row.optionalInteger("stale_after").map(Int.init)
-        revision = Int(try row.integer("revision"))
-        generation = try row.optionalInteger("generation").map(Int.init)
-        createdAt = Int(try row.integer("created_at"))
-        updatedAt = Int(try row.integer("updated_at"))
+        id = try row["id"]
+        name = try row["name"]
+        title = try row["title"]
+        layout = try row["layout"]
+        data = try row["data"]
+        content = try row["content"]
+        requires = try row["requires"]
+        staleAfter = try row["stale_after"]
+        revision = try row["revision"]
+        generation = try row["generation"]
+        createdAt = try row["created_at"]
+        updatedAt = try row["updated_at"]
     }
 }
 

@@ -94,9 +94,9 @@ struct ActivityPut: Encodable, Sendable {
     }
 }
 
-extension JSONValue {
+extension Decodable {
     init(stored text: String) throws {
-        self = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        self = try JSONDecoder().decode(Self.self, from: Data(text.utf8))
     }
 }
 
@@ -153,37 +153,37 @@ struct Activity: Sendable {
     let endedAt: Int?
 
     init(_ row: Row) throws {
-        id = try row.text("id", as: UUID.init(uuidString:))
-        deviceID = try row.text("device_id", as: UUID.init(uuidString:))
-        name = try row.text("name", as: Name.init(rawValue:))
-        phase = try row.text("phase", as: Phase.init(rawValue:))
-        title = try row.string("title")
-        layout = try row.string("layout")
-        data = try row.string("data")
-        content = try row.string("content")
-        staleAfter = try row.optionalInteger("stale_after").map(Int.init)
-        endsAt = try row.optionalInteger("ends_at").map(Int.init)
-        relevance = try row.optionalReal("relevance")
-        alert = try row.optionalString("alert").map { try JSONDecoder().decode(Alert.self, from: Data($0.utf8)) }
-        dismissAt = try row.optionalInteger("dismiss_at").map(Int.init)
-        revision = Int(try row.integer("revision"))
-        sentRevision = Int(try row.integer("sent_revision"))
-        channel = try row.optionalString("channel")
-        channelEnvironment = try row.optionalText("channel_environment", as: PushEnvironment.init(rawValue:))
-        lastSentAt = Int(try row.integer("last_sent_at"))
-        answerAt = try row.real("answer_at")
-        tappedAt = Int(try row.integer("tapped_at"))
-        urgent = try row.integer("urgent") != 0
-        heldUntil = Int(try row.integer("held_until"))
-        immediateAt = Int(try row.integer("immediate_at"))
-        refreshFrom = try row.optionalInteger("refresh_revision").map(Int.init) == revision ? row.optionalInteger("refresh_from").map(Int.init) : nil
-        failures = Int(try row.integer("failures"))
-        delivery = try row.text("delivery", as: DeliveryState.init(rawValue:))
-        error = try row.optionalString("error")
-        deviceState = try row.optionalText("device_state", as: ObservedState.init(rawValue:))
-        createdAt = Int(try row.integer("created_at"))
-        updatedAt = try row.optionalInteger("updated_at").map(Int.init)
-        endedAt = try row.optionalInteger("ended_at").map(Int.init)
+        id = try row["id"]
+        deviceID = try row["device_id"]
+        name = try row["name"]
+        phase = try row["phase"]
+        title = try row["title"]
+        layout = try row["layout"]
+        data = try row["data"]
+        content = try row["content"]
+        staleAfter = try row["stale_after"]
+        endsAt = try row["ends_at"]
+        relevance = try row["relevance"]
+        alert = try (row["alert"] as String?).map(Alert.init(stored:))
+        dismissAt = try row["dismiss_at"]
+        revision = try row["revision"]
+        sentRevision = try row["sent_revision"]
+        channel = try row["channel"]
+        channelEnvironment = try row["channel_environment"]
+        lastSentAt = try row["last_sent_at"]
+        answerAt = try row["answer_at"]
+        tappedAt = try row["tapped_at"]
+        urgent = try row["urgent"]
+        heldUntil = try row["held_until"]
+        immediateAt = try row["immediate_at"]
+        refreshFrom = try (row["refresh_revision"] as Int?) == revision ? row["refresh_from"] : nil
+        failures = try row["failures"]
+        delivery = try row["delivery"]
+        error = try row["error"]
+        deviceState = try row["device_state"]
+        createdAt = try row["created_at"]
+        updatedAt = try row["updated_at"]
+        endedAt = try row["ended_at"]
     }
 
     var status: ActivityStatus {
@@ -198,7 +198,7 @@ struct Activity: Sendable {
     }
 
     func contentState() throws -> LyktaActivity.ContentState {
-        try JSONDecoder().decode(LyktaActivity.ContentState.self, from: Data(content.utf8))
+        try LyktaActivity.ContentState(stored: content)
     }
 
     func fingerprint() throws -> String {

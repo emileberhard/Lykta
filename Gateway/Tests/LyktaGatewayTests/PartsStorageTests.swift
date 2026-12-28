@@ -33,11 +33,11 @@ struct PartsStorageTests {
         #expect(response.status == 200, "\(String(decoding: response.body, as: UTF8.self))")
         let activity: Identified = try response.decoded()
         let database = try Database(path: path)
-        let stored = try #require(database.query("SELECT layout FROM activities").first).string("layout")
+        let stored: JSONValue = try #require(database.query("SELECT layout FROM activities").first)["layout"]
         let expanded: JSONValue = ["lockScreen": ["hstack": .array([["toggle": "done", "label": "{{name}}"],
                                                                    ["button": "increment", "label": "{{count}}", "add": ["count": .number(1)]]])],
                                    "compactLeading": "", "compactTrailing": "", "minimal": ""]
-        #expect(try JSONDecoder().decode(JSONValue.self, from: Data(stored.utf8)) == expanded)
+        #expect(stored == expanded)
         try await deliverClaimed(store, FakePush(), at: now)
         #expect(await send("PUT", ["data": ["name": "Updated", "done": .bool(false), "count": .number(3)]]).status == 200)
         var previous: String?
@@ -53,6 +53,6 @@ struct PartsStorageTests {
         let detail: Detail = try await send("GET", nil).decoded()
         #expect(detail.revision == 4)
         #expect(detail.data == ["name": "Updated", "done": .bool(true), "count": .number(4)])
-        #expect(try database.query("SELECT layout FROM activities")[0].string("layout") == stored)
+        #expect(try (database.query("SELECT layout FROM activities")[0]["layout"] as JSONValue) == stored)
     }
 }

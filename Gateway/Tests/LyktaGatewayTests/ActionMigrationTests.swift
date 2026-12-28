@@ -29,17 +29,17 @@ struct ActionMigrationTests {
         try db.run("INSERT INTO actions (id, device_id, activity_id, button, at) VALUES (?, ?, ?, ?, ?)", "pruned", "phone", "activity", "retry", 0)
         try db.run("DELETE FROM actions WHERE at < ?", pruned ? 11 : 1)
         try Schema.migrate(db)
-        #expect(try db.query("PRAGMA user_version")[0].integer("user_version") == 1)
-        #expect(try db.query("SELECT seq FROM actions").map { try $0.integer("seq") } == (pruned ? [] : [1]))
+        #expect(try (db.query("PRAGMA user_version")[0]["user_version"] as Int) == 1)
+        #expect(try db.query("SELECT seq FROM actions").map { try $0["seq"] as Int } == (pruned ? [] : [1]))
         try db.run("INSERT INTO actions (id, device_id, activity_id, button, at) VALUES (?, ?, ?, ?, ?)", "new", "phone", "activity", "retry", 20)
         try db.run("INSERT INTO actions (id, device_id, activity_id, toggle, is_on, at) VALUES (?, ?, ?, ?, ?, ?)", "toggle", "phone", "activity", "done", true, 21)
         let rows = try db.query("""
             SELECT x.seq, x.button, x.toggle, x.is_on, x.at, a.name FROM actions x JOIN activities a ON a.id = x.activity_id
               WHERE x.device_id = ? AND x.seq > ? ORDER BY x.seq LIMIT ?
             """, "phone", 2, 10)
-        #expect(try rows.map { try $0.integer("seq") } == [3, 4])
-        #expect(try rows.map { try $0.string("name") } == ["deploy", "deploy"])
-        #expect(try db.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM actions WHERE device_id = ?", "phone")[0].integer("seq") == 4)
+        #expect(try rows.map { try $0["seq"] as Int } == [3, 4])
+        #expect(try rows.map { try $0["name"] as String } == ["deploy", "deploy"])
+        #expect(try (db.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM actions WHERE device_id = ?", "phone")[0]["seq"] as Int) == 4)
         try db.run("DELETE FROM actions WHERE at < ?", 21)
         try db.run("""
             DELETE FROM actions WHERE seq IN (SELECT seq FROM (

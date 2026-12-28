@@ -24,7 +24,7 @@ enum Schema {
     ]
 
     static func migrate(_ db: Database) throws {
-        guard let found = try db.query("PRAGMA user_version").first.map({ try $0.integer("user_version") }), found <= version else {
+        guard let found = try db.query("PRAGMA user_version").first.map({ try $0["user_version"] as Int64 }), found <= version else {
             throw ConfigurationError("The database was written by a newer gateway with an incompatible schema; run that version or restore a backup.")
         }
         if try !db.query("SELECT 1 FROM sqlite_master WHERE name = 'events' AND sql NOT LIKE '%AUTOINCREMENT%'").isEmpty {
