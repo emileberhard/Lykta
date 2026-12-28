@@ -8,8 +8,46 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      test: ${{ steps.passed.outputs.test }}
+      app: ${{ steps.passed.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find jobs that already passed on these exact files
+        id: passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/ci-inputs > "$RUNNER_TEMP/inputs"
+          while read -r job hash; do
+            name=passed-$job-$hash
+            if run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" \
+                --jq 'first(.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id)') &&
+                [[ $run =~ ^[0-9]+$ ]] &&
+                gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" |
+                  jq -e --arg job "$job" 'any(.jobs[]; .name == $job and .conclusion == "success")' > /dev/null; then
+              echo "::notice::$job passed on these files in https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
+              name=reused
+            fi
+            echo "$job=$name" >> "$GITHUB_OUTPUT"
+          done < "$RUNNER_TEMP/inputs"
+
   test:
+    needs: inputs
+    if: needs.inputs.outputs.test != 'reused'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
@@ -40,8 +78,23 @@ jobs:
         with:
           path: Gateway/.build
           key: *key
+      - &record
+        name: Record the files this job passed on
+        run: echo "$GITHUB_SHA" > passed
+      - &publish
+        name: Publish the record
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.inputs.outputs[github.job] }}
+          path: passed
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
   app:
+    needs: inputs
+    if: needs.inputs.outputs.app != 'reused'
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -54,6 +107,8 @@ jobs:
       - name: Remove build output
         if: always()
         run: rm -rf "${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}"
+      - *record
+      - *publish
 
   release-tools:
     runs-on: ubuntu-24.04

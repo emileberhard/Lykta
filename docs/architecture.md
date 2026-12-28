@@ -959,6 +959,15 @@ job starts, then reuses CI on that exact commit. Building inside the same job
 before its admission check would expose the later credentials to the earlier
 code. CI and releases use one `.xcode-version` pin and locked package inputs.
 
+**CI runs each check once per set of files.** A job that passes publishes a
+record named by the hash of every file it reads. A later run skips the job
+only when a run of this repository, never of a fork, holds that record and its
+job succeeded. In the week of 2026-12-20, 24 of 34 successful app builds
+repeated one that had passed, mostly the merge of a checked pull request, and
+each waited for one of the account's five Macs. The files include `ci.yml`,
+which pins the container, and `.xcode-version`. A newer push to a pull request
+cancels its older run; pushes to `main` always finish.
+
 **One exact upload per release job.** The `numbers` job reserves max+1 across
 processed builds and pending uploads once per run. The serialized TestFlight
 job injects a number at or above it into every bundle and disables export
