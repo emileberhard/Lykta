@@ -136,8 +136,7 @@ struct Delivery: Sendable {
         case let .notification(job): try await send(job, id: id)
         case let .widgets(job): await send(job, id: id)
         }
-        let elapsed = started.duration(to: clock.now).components
-        attempt.detail["ms"] = .number((Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15).rounded())
+        attempt.detail["ms"] = .number((started.duration(to: clock.now) / .milliseconds(1)).rounded())
         return attempt
     }
 

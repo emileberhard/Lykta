@@ -38,9 +38,7 @@ struct WidgetRequest: Decodable, Sendable {
         if let cursor, cursor < 0 { try invalid("cursor", "must be a whole number 0 or greater") }
         let paths = now?.keys.sorted() ?? []
         for path in paths {
-            if !(1...256).contains(path.utf8.count) || path.contains("{{") || path.split(separator: ".", omittingEmptySubsequences: false).contains("") {
-                try invalid("now", "\"\(path)\" is not a data path such as \"timer.ends\"")
-            }
+            if !path.isDataPath { try invalid("now", "\"\(path)\" is not a data path such as \"timer.ends\"") }
             if paths.contains(where: { $0.hasPrefix(path + ".") }) { try invalid("now", "\"\(path)\" overlaps another path; set each value once") }
         }
         if now?.values.allSatisfy(\.isFinite) == false { try invalid("now", "takes finite numbers of seconds") }

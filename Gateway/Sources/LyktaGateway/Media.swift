@@ -3,9 +3,7 @@ import LyktaCore
 
 extension MediaID {
     static func random() -> MediaID {
-        var generator = SystemRandomNumberGenerator()
-        let bytes = (0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
-        return MediaID(rawValue: "m_" + bytes.map { String($0 >> 4, radix: 16) + String($0 & 0xF, radix: 16) }.joined())!
+        MediaID(rawValue: "m_" + Store.hex((0..<16).map { _ in UInt8.random(in: .min ... .max) }))!
     }
 }
 

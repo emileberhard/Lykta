@@ -1,3 +1,5 @@
+import LyktaCore
+
 struct APIError: Error, Encodable, Sendable {
     static let unauthorized = APIError(.unauthorized, "Send Authorization: Bearer <token>.")
 
@@ -56,4 +58,8 @@ struct APIError: Error, Encodable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case code = "error", message
     }
+}
+
+extension Layout.Requirement {
+    var need: String { "\(path) uses \(feature), which needs Lykta \(version) or later" }
 }

@@ -563,20 +563,13 @@ actor Store {
     }
 
     private func prepareNotification(_ request: NotificationRequest, on device: Device) throws -> (NotificationRequest, PackedNode?) {
-        let link = Layout.Requirement.notificationLink
-        if request.link != nil, let draws = Self.draws(link.version, on: device) {
-            throw APIError(.appUpdateRequired, "\(link.path) uses \(link.feature), which needs Lykta \(link.version) or later, and \(draws). "
-                           + "Ask the user to update Lykta and open it once, or send the notification without it.")
-        }
+        if request.link != nil { try Self.admit(.notificationLink, on: device, or: "send the notification without it") }
         guard case let .drawing(template)? = request.sender.avatar else { return (request, nil) }
         let (node, admitted) = try expanding(template, on: device) { saved throws(LayoutError) in
             let prepared = try PreparedNode(template, saved: saved, at: "sender.avatar")
             return (prepared.value, try prepared.admittingAvatar())
         }
-        let requirement = admitted.requirement
-        if let draws = Self.draws(requirement.version, on: device) {
-            throw APIError(.appUpdateRequired, "sender.avatar uses \(requirement.feature), which needs Lykta \(requirement.version) or later, and \(draws). Ask the user to update Lykta and open it once.")
-        }
+        try Self.admit(admitted.requirement, on: device)
         return (NotificationRequest(sender: .init(id: request.sender.id, name: request.sender.name, avatar: .drawing(node)),
                                     body: request.body, sound: request.sound, image: request.image, link: request.link), admitted.drawing)
     }
@@ -768,9 +761,8 @@ actor Store {
             } else {
                 try db.run("UPDATE activities SET tapped_at = ? WHERE id = ?", now, activity.id)
             }
-            let elapsed = started.duration(to: .now).components
             detail["seq"] = .number(Double(sequence))
-            detail["ms"] = .number(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
+            detail["ms"] = .number(started.duration(to: .now) / .milliseconds(1))
             detail["fingerprint"] = .string(fingerprint)
             detail["stamp"] = pressed.map { .number($0.press.stamp) } ?? .null
             detail["revision"] = .number(Double((pressed?.activity ?? activity).revision))
@@ -802,10 +794,7 @@ actor Store {
             }
             let paths = Set(set.keys).union((offsets ?? [:]).keys)
             for path in paths {
-                guard (1...256).contains(path.utf8.count), !path.contains("{{"),
-                      !path.split(separator: ".", omittingEmptySubsequences: false).contains("") else {
-                    throw APIError(.invalidRequest, "set: \"\(path)\" is not a data path.")
-                }
+                guard path.isDataPath else { throw APIError(.invalidRequest, "set: \"\(path)\" is not a data path.") }
                 guard set[path] == nil || offsets?[path] == nil,
                       !path.indices.contains(where: { path[$0] == "." && paths.contains(String(path[..<$0])) }) else {
                     throw APIError(.invalidRequest, "set and now overlap at \"\(path)\". Set each value once.")
@@ -1172,9 +1161,14 @@ actor Store {
     }
 
     private static func admit(_ state: LyktaActivity.ContentState, on device: Device) throws {
-        guard let requirement = state.layout?.requirement, let draws = draws(requirement.version, on: device) else { return }
-        throw APIError(.appUpdateRequired, "\(requirement.path) uses \(requirement.feature), which needs Lykta \(requirement.version) or later, and \(draws). "
-                       + "Ask the user to update Lykta and open it once, or send the layout without it.")
+        guard let requirement = state.layout?.requirement else { return }
+        try admit(requirement, on: device, or: "send the layout without it")
+    }
+
+    private static func admit(_ requirement: Layout.Requirement, on device: Device, or alternative: String? = nil) throws {
+        guard let draws = draws(requirement.version, on: device) else { return }
+        throw APIError(.appUpdateRequired, "\(requirement.need), and \(draws). Ask the user to update Lykta and open it once"
+                       + (alternative.map { ", or \($0)." } ?? "."))
     }
 
     private static func measure(_ activity: Activity, contentState: LyktaActivity.ContentState, filled: JSONValue, on device: Device, now: Int) throws -> Int {
@@ -1282,8 +1276,7 @@ actor Store {
     }
 
     private static func token(_ prefix: String) -> String {
-        var generator = SystemRandomNumberGenerator()
-        return prefix + hex((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+        prefix + hex((0..<32).map { _ in UInt8.random(in: .min ... .max) })
     }
 
     static func hash(_ token: String) -> String {
@@ -1408,10 +1401,7 @@ extension Store {
             admitted = try WidgetLayout(json: content.json)
         } catch { throw APIError(.invalidLayout, error.description) }
         guard let requirement = admitted.requirement else { preconditionFailure("Every widget records its presentation's required version") }
-        if let draws = Self.draws(requirement.version, on: device) {
-            throw APIError(.appUpdateRequired, "\(requirement.path) uses \(requirement.feature), which needs Lykta \(requirement.version) or later, and \(draws). "
-                           + "Ask the user to update Lykta and open it once.")
-        }
+        try admit(requirement, on: device)
         return (layout, content, requirement)
     }
 
