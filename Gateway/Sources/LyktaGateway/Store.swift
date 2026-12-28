@@ -64,7 +64,8 @@ extension StoredEvent {
 
 actor Store {
     static let maximumAttempts = 5
-    private static let unclaimed = "alert = COALESCE(alert, claimed_alert), urgent = MAX(urgent, claimed_urgent)"
+    private static let clearClaim = "in_flight = 0, claimed_alert = NULL, claimed_urgent = 0"
+    private static let restoreClaim = clearClaim + ", alert = COALESCE(alert, claimed_alert), urgent = MAX(urgent, claimed_urgent)"
     static let immediateUpdateInterval = 30
     private static let tapAnswerWindow = 10
     private static let tapAnswerInterval = 3
@@ -856,11 +857,11 @@ actor Store {
 
     func recover(now: Int) throws {
         try db.run("""
-            UPDATE activities SET phase = 'live', in_flight = 0, last_sent_at = MAX(last_sent_at, ?), delivery = 'unknown',
+            UPDATE activities SET phase = 'live', \(Self.clearClaim), last_sent_at = MAX(last_sent_at, ?), delivery = 'unknown',
               error = 'The gateway restarted while starting this activity.'
               WHERE in_flight = 1 AND phase = 'starting' AND channel IS NOT NULL
             """, now)
-        try db.execute("UPDATE activities SET in_flight = 0, \(Self.unclaimed) WHERE in_flight = 1")
+        try db.execute("UPDATE activities SET \(Self.restoreClaim) WHERE in_flight = 1")
         try db.run("UPDATE widget_phones SET in_flight = 0, pushed_at = ? WHERE in_flight = 1", now)
         try db.transaction {
             try record("notification.unknown", notifications: db.query("""
@@ -1026,7 +1027,7 @@ actor Store {
         guard let original = activity.refreshFrom, now < Self.plannedEnd(of: activity),
               activity.staleAfter.map({ now < original + $0 }) != false,
               try !db.query("SELECT 1 FROM activities WHERE id = ? AND phase = 'live' AND revision = ?", activity.id, activity.revision).isEmpty else {
-            try db.run("UPDATE activities SET in_flight = 0, refresh_from = NULL, refresh_revision = NULL WHERE id = ?", activity.id)
+            try db.run("UPDATE activities SET \(Self.clearClaim), refresh_from = NULL, refresh_revision = NULL WHERE id = ?", activity.id)
             changes.notify()
             return true
         }
@@ -1104,11 +1105,14 @@ actor Store {
         let id = job.activity.id
         let revision = job.activity.revision
         try db.transaction {
-            guard try !db.query("UPDATE activities SET in_flight = 0 WHERE id = ? RETURNING id", id).isEmpty else { return }
+            let release = switch outcome {
+            case .retry, .wrongEnvironment: Self.restoreClaim
+            case .accepted, .failed, .unknown, .channelGone: Self.clearClaim
+            }
+            guard try !db.query("UPDATE activities SET \(release) WHERE id = ? RETURNING id", id).isEmpty else { return }
             try record(phase.pushEvent, device: job.activity.deviceID, activity: id, attempt.detail.merging(outcome.record) { $1 })
             switch (phase, outcome) {
             case let (_, .retry(error, throttled)):
-                try db.run("UPDATE activities SET \(Self.unclaimed) WHERE id = ?", id)
                 try db.run("UPDATE activities SET retry_at = ?, failures = failures + 1, delivery = ?, error = ? WHERE id = ? AND phase = ?",
                            now + Self.retryDelay(after: job.activity.failures), throttled ? DeliveryState.throttled : .pending, error, id, phase)
             case (.ended, _):
@@ -1147,7 +1151,6 @@ actor Store {
             case (.starting, .wrongEnvironment):
                 try db.run("UPDATE devices SET moved_push_token_hash = ? WHERE id = ? AND push_token = ?",
                            job.pushToken.map { Self.hash($0.description) }, job.activity.deviceID, job.pushToken)
-                try db.run("UPDATE activities SET \(Self.unclaimed) WHERE id = ?", id)
             case (_, .unknown):
                 preconditionFailure("unknown outcomes of non-start jobs are retried")
             case (_, .wrongEnvironment):
