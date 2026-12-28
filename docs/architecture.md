@@ -350,9 +350,11 @@ Message Stored; a channel 0.20.6 created keeps its policy and budget until its
 activity ends.
 When Apple answers 429, the gateway backs off, up to five minutes between
 attempts, and keeps trying until Apple accepts the latest revision or the
-activity's eight hours are over. Only other errors count toward the five
-attempts after which it gives up on an update or end, starting again from none
-once the throttling stops.
+activity's eight hours are over. It does the same when Apple is unreachable or
+fails: giving up after five attempts, as it did through 0.24, took 30 seconds
+and left a finished card on the phone, and the last update unsent, after any
+longer outage. Only a refusal ends the attempts at once. Starts and channel
+deletions still stop after five.
 
 **Immediate updates are paced per activity.** Apple delivers a priority 10 push at once and counts it toward an
 hourly budget it does not publish, which the app's
@@ -385,8 +387,9 @@ update is at least `Store.tapAnswerInterval` old, because the user is waiting
 for that answer. The cost is up to one immediate push every three seconds
 while the user keeps tapping, and its effect on the budget is unmeasured.
 The tap's own fallback push follows the regular interval once its hold, described
-with taps below, ends. The gateway clears
-urgency when it claims the push, and its event records the priority, the
+with taps below, ends. Claiming a
+push moves its alert and urgency aside, and a retry or restart puts them back
+unless a newer PUT set its own. Its event records the priority, the
 time since the previous request to that APNs origin and, on an update, the
 reason for its priority.
 

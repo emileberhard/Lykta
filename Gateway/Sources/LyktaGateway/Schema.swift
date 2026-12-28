@@ -21,6 +21,8 @@ enum Schema {
         (table: "activities", column: "refresh_from", type: "INTEGER"),
         (table: "activities", column: "refresh_revision", type: "INTEGER"),
         (table: "activities", column: "held_until", type: "INTEGER NOT NULL DEFAULT 0"),
+        (table: "activities", column: "claimed_alert", type: "TEXT"),
+        (table: "activities", column: "claimed_urgent", type: "INTEGER NOT NULL DEFAULT 0"),
     ]
 
     static func migrate(_ db: Database) throws {
