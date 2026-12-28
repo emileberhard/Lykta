@@ -427,10 +427,10 @@ followed by the layout deflated with the preset dictionary
 `WireDictionary.v1`. The gateway stores the legacy form and encodes each push
 for its phone, so the fingerprint in events stays the same for both forms, and
 a compact layout that fails to inflate still reports `layoutReadable: false`
-under its fingerprint. `scripts/wire-dictionary` trained the 32 KiB dictionary
-with zstd's COVER algorithm on the canonical filled examples and layout.md's
-snippets at commit 53a182f; held out, it shrank the deflated layouts by 39%,
-and both usage designs' content by 24% together with the denser text.
+under its fingerprint. The 32 KiB dictionary was trained with zstd's COVER
+algorithm on the canonical filled examples and layout.md's snippets at commit
+53a182f; held out, it shrank the deflated layouts by 39%, and both usage
+designs' content by 24% together with the denser text.
 Released forms never change: a new dictionary or framing takes a new prefix,
 and phones keep reading the old ones. Apple allows 4 KB twice:
 for the APNs payload, and for the activity's attributes and content together.
