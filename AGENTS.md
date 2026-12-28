@@ -18,6 +18,8 @@ boundary below. `CLAUDE.md` is a symlink to this file.
 | `iOS/Notifications`, `iOS/Avatars` | The notification service extension with its media cache; the bounded drawn avatar and the independent Core Graphics initials |
 | `iOS/App/AppIcon.icon` | The final app icon; change it only when the maintainer asks |
 | `Gateway` | HTTP API, `Store` (all durable state) and its `Schema`, delivery and APNs, and `RenderQueue`, which holds previews in memory |
+| `scripts/ci-inputs` | Inputs per CI job. Exclude only files the job never reads |
+| `Gateway/Sources/SkillFiles` | Compiles the skill into the gateway |
 | `Gateway/Sources/LyktaGateway/Skill` | The agent skill the gateway serves, with the `lykta` command as `scripts/lykta` and `scripts/lykta.ps1`; `.agents/skills/lykta` links to it |
 | `.agents/skills/self-host` | Setting up a gateway and app build |
 | `scripts/render`, `iOS/Render`, `iOS/Widgets/RenderPreviews.swift` | `just render` and the gateway's render worker; the `LyktaRender` engine they drive; the previews `--xcode` draws from `.local/render` |
@@ -85,8 +87,8 @@ boundary below. `CLAUDE.md` is a symlink to this file.
 - The app bundles the skill's `examples` folder, and its gallery draws and
   sends exactly those files, so every example must render in the app built
   from the same commit. A notification example names its media files, kept
-  beside it, where the ids go. File names are unique across the skill, because
-  the gateway embeds them under flattened names. Example times stay within two days of 1793000000;
+  beside it, where the ids go. List a new skill file in `SkillFiles.c`,
+  which compiles it into the gateway. Example times stay within two days of 1793000000;
   Core's `movingExampleTimes` moves them to the present for the gallery and
   `just render`. The App Store cards in `iOS/AppStore/cards` keep the same
   folder layout and time window; a card joins the skill's `examples` only

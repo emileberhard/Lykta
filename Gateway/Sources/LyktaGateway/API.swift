@@ -5,6 +5,7 @@ import CryptoKit
 import Crypto
 #endif
 import LyktaCore
+import SkillFiles
 
 struct API: Sendable {
     let store: Store
@@ -50,42 +51,9 @@ struct API: Sendable {
         }
     }
 
-    private static let skillFiles: [String: [UInt8]] = [
-        "SKILL.md": PackageResources.SKILL_md,
-        "references/layout.md": PackageResources.layout_md,
-        "references/controls.md": PackageResources.controls_md,
-        "references/notifications.md": PackageResources.notifications_md,
-        "references/widgets.md": PackageResources.widgets_md,
-        "examples/agent-question.json": PackageResources.agent_question_json,
-        "examples/ai-usage.json": PackageResources.ai_usage_json,
-        "examples/app-review.json": PackageResources.app_review_json,
-        "examples/homelab.json": PackageResources.homelab_json,
-        "examples/jira-release.json": PackageResources.jira_release_json,
-        "examples/living-room.json": PackageResources.living_room_json,
-        "examples/movie-night.json": PackageResources.movie_night_json,
-        "examples/orion-return.json": PackageResources.orion_return_json,
-        "examples/pr-inbox.json": PackageResources.pr_inbox_json,
-        "examples/printer.json": PackageResources.printer_json,
-        "examples/puppy-potty.json": PackageResources.puppy_potty_json,
-        "examples/recipe-steps.json": PackageResources.recipe_steps_json,
-        "examples/shopping-list.json": PackageResources.shopping_list_json,
-        "examples/solar-eclipse.json": PackageResources.solar_eclipse_json,
-        "examples/widgets/steps-widget.json": PackageResources.steps_widget_json,
-        "examples/widgets/water-widget.json": PackageResources.water_widget_json,
-        "examples/notifications/agent-update.json": PackageResources.agent_update_json,
-        "examples/notifications/benchy.jpg": PackageResources.benchy_jpg,
-        "examples/notifications/doorbell.json": PackageResources.doorbell_json,
-        "examples/notifications/doorbell.wav": PackageResources.doorbell_wav,
-        "examples/notifications/front-door-avatar.jpg": PackageResources.front_door_avatar_jpg,
-        "examples/notifications/front-door.jpg": PackageResources.front_door_jpg,
-        "examples/notifications/print-finished.json": PackageResources.print_finished_json,
-        "examples/notifications/print-finished.wav": PackageResources.print_finished_wav,
-        "examples/notifications/printer-avatar.jpg": PackageResources.printer_avatar_jpg,
-        "examples/notifications/tests-passed.json": PackageResources.tests_passed_json,
-        "scripts/hello.json": PackageResources.hello_json,
-        "scripts/lykta": PackageResources.lykta,
-        "scripts/lykta.ps1": PackageResources.lykta_ps1,
-    ]
+    static let skillFiles = Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: embeddedSkillFiles(), count: embeddedSkillFileCount).map { file in
+        (String(cString: file.path), Array(UnsafeBufferPointer(start: file.bytes, count: file.count)))
+    })
 
     private static let skill: [String: HTTPResponse] = Dictionary(uniqueKeysWithValues: skillFiles.map { path, body in
         let type = switch path.split(separator: ".").last {

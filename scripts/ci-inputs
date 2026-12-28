@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+inputs() {
+  git ls-tree -r "$commit" | awk -F '\t' -v unread="$1" '$2 !~ unread' | git hash-object --stdin
+}
+
+commit=${1:-HEAD}
+unread='^(\.agents|\.claude|deploy|docs|evals|scripts/tests)/|^[^/]*\.md$|^(LICENSE|Dockerfile|\.dockerignore|\.gitignore|justfile)$|^\.github/(actionlint\.yaml|dependabot\.yml|workflows/release\.yml)$|^scripts/(app-store-connect|check-feature-table|eval-metrics|render|screenshots|sheet\.swift|sign-bundles|tap-latency|ubuntu-snapshots\.conf|wait-for-gateway|wire-dictionary)$'
+echo "test $(inputs "$unread|^(\.xcode-version|scripts/select-xcode)$|^iOS/(App|Avatars|Config|Gateway|Lykta\.xcodeproj|Notifications|Previews|Render|Rendering|Widgets)/|^iOS/AppStore/[^/]*$")"
+echo "app $(inputs "$unread|^scripts/check-cli$|^Core/Tests/|^iOS/AppStore/|^Gateway/(Tests/|Package|Sources/SkillFiles/|Sources/CSQLite/|Sources/LyktaGateway/([^/]*$|Skill/(SKILL\.md$|references/|scripts/)))")"
