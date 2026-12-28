@@ -1181,7 +1181,7 @@ actor Store {
 
     private static func admit(_ requirement: Layout.Requirement, on device: Device, otherwise alternative: String?) throws {
         guard let draws = draws(requirement.version, on: device) else { return }
-        throw APIError(.appUpdateRequired, "\(requirement.path) uses \(requirement.feature), which needs Lykta \(requirement.version) or later, and \(draws). "
+        throw APIError(.appUpdateRequired, "\(requirement.need), and \(draws). "
                        + "Ask the user to update Lykta and open it once\(alternative.map { ", or \($0)" } ?? "").")
     }
 

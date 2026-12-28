@@ -235,7 +235,7 @@ extension Activity {
         guard let layoutVersion, layoutVersion >= Presses.since else { return nil }
         return try Presses(on: contentState(), template: JSONValue(stored: layout), data: JSONValue(stored: data), revision: revision) { next in
             if let requirement = next.layout?.requirement, requirement.version > layoutVersion {
-                return "\(requirement.path) uses \(requirement.feature), which needs Lykta \(requirement.version) or later."
+                return "\(requirement.need)."
             }
             let size = try admissionBytes(of: next.encoded(for: layoutVersion), now: now)
             return size.fits ? nil : "the update would be \(max(size.push, size.activityKit)) bytes; Apple allows \(Store.maximumPayloadBytes)."

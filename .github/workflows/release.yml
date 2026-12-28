@@ -255,10 +255,21 @@ jobs:
           ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           LYKTA_BUNDLE_ID: ${{ vars.LYKTA_BUNDLE_ID }}
         run: |
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Lykta.xcarchive" -exportPath "$RUNNER_TEMP/export" \
-            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
-            -exportOptionsPlist iOS/Config/ExportOptions.plist -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+          set -o pipefail
+          for attempt in 1 2; do
+            rm -rf "$RUNNER_TEMP/export"
+            if xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Lykta.xcarchive" -exportPath "$RUNNER_TEMP/export" \
+              -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
+              -exportOptionsPlist iOS/Config/ExportOptions.plist -allowProvisioningUpdates \
+              -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID" \
+              2>&1 | tee "$RUNNER_TEMP/export.log"; then
+              break
+            fi
+            if [[ $attempt == 2 ]] || ! grep -q 'The network connection was lost' "$RUNNER_TEMP/export.log"; then
+              exit 1
+            fi
+            echo "::warning::Apple's signing service dropped the connection; exporting once more."
+          done
           unzip -q "$RUNNER_TEMP/export/Lykta.ipa" -d "$RUNNER_TEMP/check"
           app="$RUNNER_TEMP/check/Payload/Lykta.app"
           scripts/sign-bundles check "$app"

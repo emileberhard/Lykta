@@ -691,7 +691,8 @@ donates it, waits for the donation to succeed as Apple's guide does, and
 passes the result of `updating(from:)` on unchanged, so iOS shows the avatar
 and name with the app icon as a badge. The Communication
 Notifications capability on the app is all this needs, with no extension
-entitlement and no SiriKit. If the donation or the intent fails, the
+entitlement and no SiriKit. Whether Siri announces these notifications on
+AirPods by default is unmeasured. If the donation or the intent fails, the
 extension delivers the plain alert with its sound and image; if the extension runs out of time, iOS
 delivers the original with the default sound. The push reads
 correctly without the extension. The app asks for permission when the user
@@ -968,7 +969,8 @@ uploads, because App Store Connect can hold older builds of the same version
 earlier attempt that started the separate upload step: reuse its build at or
 above the reservation and skip archiving, signing and uploading, or wait up to
 15 minutes for Apple's list to show it, then fail rather than upload again. A lost upload acknowledgement must not create a duplicate;
-a failed entitlement check has not started the upload. The selector's command
+a failed entitlement check has not started the upload. The export before it
+runs once more only when Apple's signing service drops the connection. The selector's command
 substitution propagates a failure before any build-number output is written.
 The exported app and extensions must all carry the tag and build number and
 retain the claims in `iOS/Config/entitlements.json`, including production push
@@ -996,6 +998,21 @@ entitlements. Checking only entitlements can miss an invalid framework signature
 recorded before transfer, workers finish before cleanup, and cleanup touches
 only the release's unplaced reservations and displaced images. A whole-library
 sweep could delete another release's work.
+
+**The App Store slides are drawn, not photographed.** `just screenshots`
+composes five opaque 1206 × 2622 slides, the size App Store Connect requires
+for the 6.3-inch iPhone. The script copies `iOS/AppStore/cards` into the
+capture. In capture mode, which `LYKTA_CAPTURE` turns on in Debug builds, the
+app renders each card's Lock Screen view, each widget family and each
+notification avatar as PNGs, in US English with the clock at 9:41, and exits.
+`iOS/AppStore/compose.swift` holds each slide's request and reply and draws its
+own wallpaper, because the release's fresh simulator never draws one and
+Apple's must not be committed to this public repository. Its rings are
+measured on these captures, so measure them again when a ringed card or
+`Rendering` moves what they frame. An empty `ImageRenderer` result comes out
+transparent or as the previous slide's pixels, so the composer stops on a
+slide with either instead of writing it. Look at the slides after a change to
+`Rendering`, the cards or the composer, because the release uploads them.
 
 **A version in App Review keeps its place.** Each release submits its App
 Store version for review with manual release after approval. While an older
@@ -1032,6 +1049,11 @@ nothing. Delivery shares a lease with every job claimed in the batch
 through the store's finish transaction, including during shutdown. This
 requires a local filesystem with cooperating locks. Counting only complete
 bodies or waiting longer after a stop would still race new arrivals.
+
+On SIGTERM the gateway stops claiming pushes and starts no further request for
+a claimed one. It finishes the requests in flight within APNs' 15-second
+timeout while still accepting API requests, then closes its listener after at
+most five more seconds, so a supervisor must allow 30 seconds.
 
 **Credentials.** Each phone gets a device secret and an agent token, both 256
 random bits stored as SHA-256 hashes. Registration needs proof, so a script

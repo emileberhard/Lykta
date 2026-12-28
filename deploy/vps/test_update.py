@@ -2,6 +2,8 @@ import fcntl
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
+import json
 import sqlite3
 import subprocess
 import tempfile
@@ -9,10 +11,26 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 loader = importlib.machinery.SourceFileLoader('updater', str(Path(__file__).with_name('update')))
 updater = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(updater)
+
+
+class ReleaseListTests(unittest.TestCase):
+    def test_finds_the_newest_release_behind_a_full_page(self):
+        assets = [{'name': updater.ASSET}, {'name': updater.ASSET + '.sigstore.json'}]
+        published = [{'tag_name': f'0.1.{patch}', 'draft': False, 'assets': assets} for patch in range(100)]
+        published.append({'tag_name': '0.2.0', 'draft': False, 'assets': assets})
+
+        def answer(request, timeout):
+            query = parse_qs(urlsplit(request.full_url).query)
+            size, page = int(query['per_page'][0]), int(query['page'][0])
+            return io.BytesIO(json.dumps(published[size * (page - 1):size * page]).encode())
+
+        with patch.object(updater.urllib.request, 'urlopen', side_effect=answer):
+            self.assertEqual(updater.latest()[1], '0.2.0')
 
 
 class UpdateTests(unittest.TestCase):
@@ -69,7 +87,7 @@ class UpdateTests(unittest.TestCase):
             if args[1] == 'stop':
                 raise RuntimeError('interrupted rollback')
 
-        def check(expected, public):
+        def check(expected):
             with self.admission.open('rb') as work:
                 fcntl.flock(work, fcntl.LOCK_SH | fcntl.LOCK_NB)
             return expected == self.previous.name

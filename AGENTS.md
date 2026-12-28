@@ -10,27 +10,24 @@ boundary below. `CLAUDE.md` is a symlink to this file.
 | Path | Owns |
 | --- | --- |
 | `Core` | Layout language, templates, `Presses`, which finds what each press will change, `ContentState` wire format and device API types; no dependencies |
-| `iOS` | The Xcode project, its `Config` and everything only the iPhone app ships |
-| `iOS/Rendering` | SwiftUI for every node and modifier, the Lock Screen view, the widget view, the tap intents and `PressView`, which draws press results at the touch; the app, widget extension, notification extension and `LyktaRender` compile it, the last for Mac Catalyst, where ActivityKit's environment values do not exist, and `LYKTA_APP` marks app-only live timers; `LYKTA_WIDGET` selects widget-native circular progress, while the app and notification extension draw a determinate ring |
-| `iOS/Widgets` | The Live Activity configuration and Dynamic Island presentations, and the Lykta widget: its timeline provider, the states it draws and its push handler |
-| `iOS/Gateway` | The phone's link to its gateway, compiled into the app and the widget extension: `GatewayClient`, the Keychain items, among them the widget credential, the widget's `WidgetSelection` intent with its entity query, and `WidgetCache` |
-| `iOS/Previews` | The gallery's Lock Screen card, Dynamic Island, widget and notification banner previews, which the app and `LyktaRender` share |
-| `iOS/App` | Registration, ActivityKit observation, the widget credential and places report, notification permission and token, device reports and telemetry, the first-launch introduction that waits for the agent's hello, the in-app Lock Screen cards' headers and details sheet, the example gallery with its hint to lock the phone after each start, and the handoff screen that opens a tapped notification's, activity's or widget's link in place of HomeView |
-| `iOS/Notifications` | The notification service extension: media downloads and the phone's media cache in the app group, the communication notification and the report to the gateway |
-| `iOS/Avatars` | The extension-only bounded drawn avatar and the independent Core Graphics initials shared by the extension and app gallery |
-| `iOS/App/AppIcon.icon` | The final app icon, three overlapping lights; change it only when the maintainer asks |
-| `Gateway` | HTTP API, `Store` (all durable state) and its `Schema`, delivery and APNs, and `RenderQueue`, which hands agents' previews to a render worker in memory |
-| `Gateway/Sources/LyktaGateway/Skill` | The agent skill the gateway serves; `.agents/skills/lykta` links to it |
-| `Gateway/Sources/LyktaGateway/Skill/scripts`, `scripts/check-cli` | The `lykta` command agents send with, as `lykta` for sh with curl and its PowerShell twin `lykta.ps1`, the `hello.json` activity its setup starts, and the check that runs both against `lykta-gateway simulate` |
+| `iOS/Rendering` | SwiftUI for every node and modifier, the tap intents and `PressView`; the app, both extensions and `LyktaRender` compile it. `LYKTA_APP` and `LYKTA_WIDGET` select what only one of them can draw, and ActivityKit's environment values do not exist on Mac Catalyst |
+| `iOS/Widgets` | The Live Activity configuration, the Dynamic Island and the Lykta widget with its timeline provider and push handler |
+| `iOS/Gateway` | The phone's link to its gateway, shared by the app and the widget extension: `GatewayClient`, the Keychain items, `WidgetSelection` and `WidgetCache` |
+| `iOS/Previews` | The gallery's cards, which the app and `LyktaRender` share |
+| `iOS/App` | Registration, ActivityKit observation, device reports and telemetry in `Model`, and every app screen |
+| `iOS/Notifications`, `iOS/Avatars` | The notification service extension with its media cache; the bounded drawn avatar and the independent Core Graphics initials |
+| `iOS/App/AppIcon.icon` | The final app icon; change it only when the maintainer asks |
+| `Gateway` | HTTP API, `Store` (all durable state) and its `Schema`, delivery and APNs, and `RenderQueue`, which holds previews in memory |
+| `Gateway/Sources/LyktaGateway/Skill` | The agent skill the gateway serves, with the `lykta` command as `scripts/lykta` and `scripts/lykta.ps1`; `.agents/skills/lykta` links to it |
 | `.agents/skills/self-host` | Setting up a gateway and app build |
-| `scripts/screenshots`, `iOS/AppStore/compose.swift`, `iOS/AppStore/cards`, `iOS/App/Capture.swift` | The App Store slides: the script that captures the Debug app on a simulator, caches the captures by the files that draw them and composes the slides, the composer, the cards the slides show, and the capture mode, which renders those cards' Lock Screen views, widgets and notification avatars |
-| `scripts/app-store-connect` | Taking a release's build through App Store Connect: What to Test and TestFlight review for the external groups, then the App Store version's version string, What's New, screenshots, build and App Review submission |
-| `.xcode-version`, `scripts/select-xcode` | The Xcode version CI and releases require |
+| `scripts/render`, `iOS/Render`, `iOS/Widgets/RenderPreviews.swift` | `just render` and the gateway's render worker; the `LyktaRender` engine they drive; the previews `--xcode` draws from `.local/render` |
+| `scripts/screenshots`, `iOS/AppStore`, `iOS/App/Capture.swift` | The [App Store slides](docs/architecture.md#release): capture, cards and composer |
+| `scripts/app-store-connect` | A release's build in App Store Connect, for TestFlight and App Review |
+| `.xcode-version`, `scripts/select-xcode` | The one Xcode version for CI, releases, `just ios` and `just screenshots` |
 | `iOS/Config/entitlements.json`, `scripts/sign-bundles` | The entitlements every shipping bundle claims before export and must retain afterwards |
-| `scripts/render`, `iOS/Render`, `iOS/Widgets/RenderPreviews.swift` | The render tool; its engine, `LyktaRender`, a Mac Catalyst app that draws requests through `iOS/Previews` and answers on its standard output; its `--worker` mode, which keeps its own renderer running for as long as the worker runs and draws the gateway's previews; and the activity and widget previews it drives with `--xcode`, which show the layouts staged in `.local/render` |
-| `deploy/mac-render` | The LaunchAgent that keeps a render worker running on a Mac from the release its gateway runs |
-| `scripts/tap-latency`, `scripts/tests/test_tap_latency.py` | The gateway event report for tap, agent and push timing and its recorded-event check |
-| `evals`, `scripts/eval-metrics` | The [agent runner](docs/evals.md): Harbor tasks that give a fresh agent the app's setup paste and one request, against `lykta-gateway simulate`, the binary checks that read its gateway afterwards and the script that sums up each job's tokens and timings |
+| `deploy/vps`, `deploy/mac-render` | The production gateway's attested updater and backup; the LaunchAgent that keeps a render worker on the release its gateway runs |
+| `scripts/tap-latency` | Tap, agent and push timing from the gateway's events |
+| `evals`, `scripts/eval-metrics` | The [agent runner](docs/evals.md) against `lykta-gateway simulate` |
 
 ## Invariants
 
@@ -112,15 +109,12 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   report.
 - A press result drawn at the touch is the gateway's own, computed by `Presses`
   from the stored template and data and admitted like the press itself. It
-  must look exactly like the update that follows: a patch keeps its node's size
-  and place, and visible controls, clock-dependent values and anything the
-  comparison cannot prove wait for the update. A new layout key or modifier
-  gets its case in that comparison in the same change, and a new node its
-  measured weight in `drawingCost`: iOS kills the widget extension at 30 MB,
-  and the activity then never appears. Stored content,
-  fingerprints, admission and the end push stay unmarked, and marks give way
-  to content at the 4 KB limits. The phone predicts nothing and takes an
-  unanswered result back within two seconds.
+  must look exactly like the update that follows, so anything the comparison
+  cannot prove waits for the update. A new layout key or modifier gets its case
+  in that comparison in the same change, and a new node its measured weight in
+  `drawingCost`: iOS kills the widget extension at 30 MB, and the activity then
+  never appears. Stored content, fingerprints, admission and the end push stay
+  unmarked, and marks give way to content at the 4 KB limits.
 - An activity or widget tap changes data only through the gateway, in the
   transaction that logs it: a toggle sets its boolean and a button applies its
   `set`, `add` and `now`, all read from the data before the tap. A tap counts
@@ -167,12 +161,11 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   extend `scripts/check-cli` with them. They need only sh with curl, or
   PowerShell 5.1 or later, never print the token, and retry only a refused
   connection, because only that proves a request was never sent. `lykta`
-  writes only its own installed file, the SKILL.md of folders
-  `lykta install` created and the `.render.png` that `lykta render` names
-  after its body file, each through a temporary file it creates exclusively
-  and one rename, and replaces a skill file only when it ends with its
-  `lykta-skill` line. It refuses a symlinked skill folder, updates only from the gateway
-  setup saved, and never lets a failed update change a command's result.
+  writes only its own installed file, the SKILL.md of folders `lykta install`
+  created and the `.render.png` beside a body file, each through a temporary
+  file and one rename. It replaces only files that end with its `lykta-skill`
+  line, refuses a symlinked skill folder, updates only from the gateway setup
+  saved, and never lets a failed update change a command's result.
 - A render stores and pushes nothing. `POST /v1/render/...` admits its body
   through the same `Store` preparation as the PUT it previews, saved parts,
   `now` and version checks included, and `RenderQueue` keeps its job and
@@ -184,22 +177,14 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   created. Never add a registration path without such proof.
 - Tokens are stored only as hashes. Never log tokens, push tokens or payloads.
 - Drawn notification avatars store expanded nodes under `sender.drawing`,
-  never the media-id key `sender.avatar`. Their push uses `drawing`, a
-  `PackedNode` with the frozen `~1` frame shared with compact activity content.
-  Report bodies and stored phone reports retain `image` and `initials`;
-  `avatarFailure` travels only in the report query and the received event;
-  unknown diagnostic values never discard a report. Core admits still nodes
-  once at PUT, with authored saved-part origins and a dedicated avatar
-  presentation. An exhaustive walk classifies typed content and modifiers.
-  Delivery packs stored nodes without decoding or admission, so content from
-  a newer gateway survives rollback.
-- The notification extension draws a node once in a 64 × 64 pt viewport at
-  scale 4, with a two-second main-actor deadline and no measuring render.
-  `AvatarView` owns the viewport and pins light color scheme, body font and
-  default text size for both extension rendering and the gallery.
-  One lock owns the completion handler and best content; expiry delivers
-  that content once and late results cannot deliver it again. Every media,
-  rendering, donation and reporting wait is bounded. Initials stay independent.
+  never the media-id key `sender.avatar`, and a push packs them without
+  decoding or admission, so content from a newer gateway survives rollback.
+  Core admits still nodes once, at PUT, by an exhaustive walk. Stored phone
+  reports keep `image` and `initials`; `avatarFailure` travels only in the
+  report query, and an unknown value never discards a report.
+- The notification extension draws a node once, at scale 4 with a two-second
+  deadline and no measuring render. `AvatarView` owns the viewport for the
+  extension and the gallery, and the initials never depend on it.
 - The notification extension talks only to its own gateway, with the fetch
   token its push carries, and follows no redirect. A fetch token is created
   when a notification is claimed for sending and authorizes only that
@@ -218,11 +203,9 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   decoder with a JSON path; stored rows that fail to parse throw rather than
   default.
 - Mutable state has one owner: an actor, the main actor or a `Mutex` inside a
-  `Sendable` class; the non-Sendable notification extension owns its pending
-  content handler under the lock shared with system expiry. Never silence
-  isolation with `@unchecked Sendable` or
-  `nonisolated(unsafe)`; pass identifiers, not ActivityKit handles, across
-  tasks.
+  `Sendable` class. Never silence isolation with `@unchecked Sendable` or
+  `nonisolated(unsafe)`, which `just test` refuses; pass identifiers, not ActivityKit
+  handles, across tasks.
 
 ## Code design
 
@@ -268,12 +251,11 @@ boundary below. `CLAUDE.md` is a symlink to this file.
   credentials on a 401.
 - The notification extension is `nonisolated` and prepares each notification
   on the thread iOS calls it on, because its content handler is not `Sendable`
-  and cannot move into a task. The extension instance owns its pending content
-  and handler under a lock shared with `serviceExtensionTimeWillExpire`, takes
+  and cannot move into a task. Its instance owns the best content and the
+  handler under one lock shared with `serviceExtensionTimeWillExpire`, takes
   the handler out before calling it exactly once, and never renders under that
-  lock. Every wait there, the media downloads, the
-  donation and the report, is bounded so the notification arrives within
-  iOS's budget.
+  lock. Every wait there is bounded, so the notification arrives within iOS's
+  budget.
 - A tap intent may run right after the system launches the app in the
   background for it, so intents only forward the action through `ActionSender`,
   which `LyktaApp.init` registers; register new intent dependencies there too.
@@ -322,13 +304,13 @@ maintainer, because the App Store privacy label must match.
 
 | Command | Use |
 | --- | --- |
-| `just test` | Core and gateway tests, then `scripts/check-cli` with sh and PowerShell; CI runs them on Linux |
-| `just ios` | Compile the app and its extensions, and `LyktaRender` for Mac Catalyst, without signing |
+| `just test` | Release and deploy tool tests, Core and gateway tests, then `scripts/check-cli` with sh and PowerShell; CI runs them on Linux |
+| `just ios` | Compile the app, its extensions and `LyktaRender`, without signing |
 | `just gateway` | Run the gateway locally with `LYKTA_*` settings |
 | `just image` | Build the gateway container |
-| `just evals <options>` | Run the fresh agents in `evals/job.yaml`, twice each, on every task in `evals/tasks` against a simulated phone and check each trial; options go to `harbor run` and override the job, such as `--include-task-name train` or `--agent codex --model gpt-6.1-sol`, and `~/.config/lykta/evals.env` sets endpoints and keys. Transcripts, rewards and the gateway's events land in `.local/evals`, and the run ends with each agent's tokens and timings from `scripts/eval-metrics`; read the trials with `harbor view .local/evals` |
-| `just render <inputs>` | Render activity, widget or notification request bodies or bare layouts (files, directories, inline JSON or `-`; a notification's media ids name files beside it): every presentation of every input as PNGs in `.local/renders`, plus `sheet.png` side by side at two thirds of their size to compare variants. The engine renders a request of many inputs in about a second through `LyktaRender`, a hidden Mac app it keeps running. Each checkout runs its own engine in `.local/engine`; it builds the app after a Swift change in seconds, the first time in about a minute, and stops after ten idle minutes or with `--stop`. It draws the gallery's views at an iPhone's width and scale, with the Lock Screen's and expanded island's height limits and margins measured on a phone, warns when the phone would cut either off, and matches the phone within a point or two, but Mac Catalyst sets text up to 4% wider, so text that fits there fits on a phone; Lock Screen tints are exact rather than lightened, accessory widgets are grayscale rather than vibrant and circular progress is the app's ring. It needs the logged-in Mac session, not SSH alone. `--xcode` renders through Xcode's previews at seconds per image, and is the only way to draw `standby` and `smartstack`; it needs Xcode 27 with its MCP server enabled and leaves the project open in Xcode, so close it there before removing a worktree that rendered. `--only lock,expanded,small,circular` and `--dark` narrow either. Neither draws the tinted Home Screen, so check `accented` on a phone. |
-| `just screenshots` | Compose the App Store slides into `.local/screenshots`. Captures of the app are cached in `~/Library/Caches/lykta/captures`, shared by every checkout and keyed by the sources that draw them, Xcode and the simulator, so only a change to what they show builds and launches the app again |
+| `just evals <options>` | Run fresh agents on `evals/tasks`; options go to `harbor run`, and [evals](docs/evals.md) explains endpoints, costs and results |
+| `just render <inputs>` | Draw request bodies or bare layouts (files, directories, inline JSON or `-`) as PNGs and one `sheet.png` in `.local/renders`. `--only lock,expanded,small,circular` and `--dark` narrow it. It needs the logged-in Mac session, not SSH alone. `--xcode` is slower, the only way to draw `standby` and `smartstack`, and leaves the project open in Xcode, so close it there before removing the worktree. [What differs from a phone](docs/architecture.md#decisions) is in the record; check `accented` on a phone |
+| `just screenshots` | Compose the App Store slides into `.local/screenshots`, reusing captures from `~/Library/Caches/lykta/captures` until what they show changes |
 
 Device behavior, such as how a layout looks or whether a push arrives, needs a
 run on an iPhone; compiling proves neither.
@@ -383,34 +365,7 @@ silent. A Lykta or VPS outage silences alerts; this is an accepted risk. APNs
 keys, the tunnel credential, backup credentials and the watchdog's Lykta token
 are untracked and have recovery sources outside the VPS.
 
-The App Store screenshots are five 1206 × 2622 slides, the required 6.3-inch
-iPhone size, drawn by `just screenshots`. The script copies
-`iOS/AppStore/cards` into the capture. In capture mode, which
-`LYKTA_CAPTURE` turns on in Debug builds, the app renders each card's Lock
-Screen view, each widget family and each notification avatar as PNGs, in US
-English with the clock at 9:41 like the composed Lock Screen, and exits.
-`iOS/AppStore/compose.swift` holds each slide's request and reply, draws its
-own wallpaper, because the release's fresh simulator never draws one and
-Apple's must not be committed to this public repository, and arranges the
-captures into opaque slides, as App Store Connect requires. Its rings are
-measured on these captures, so measure them again when a ringed card or
-`Rendering` moves what they frame. An empty `ImageRenderer` result
-comes out transparent or as the previous slide's pixels, so the composer stops
-on a slide with a transparent pixel or an earlier slide's exact pixels instead
-of writing it. Look at the slides after a change to `Rendering`, the cards or
-the composer, because the release uploads them.
-
-Self-hosters build the gateway image from a tagged commit, passing the tag as
-`--build-arg LYKTA_VERSION`, and the app from Xcode with their own
-`iOS/Config/Local.xcconfig`. Gateway state lives in SQLite, so replacing the
-container is safe. For a planned replacement, the updater holds
-`update.lock` through recovery and health, signals idle polls via
-`admission.waiting` and takes exclusive `admission` before every switch,
-stop or restart. The gateway holds shared admission from the first HTTP
-bytes through response completion and from claims through delivery finish.
-Never unlink a lock file to reopen admission.
-On SIGTERM the gateway stops claiming pushes and starts no
-further request for a claimed one, finishes the requests in flight within
-APNs' 15-second timeout while still accepting API requests, then closes its
-listener after at most five more seconds; give the container a stop grace
-period of 30 seconds.
+The gateway holds shared admission from a request's first bytes through its
+response and from a claim through its delivery, and the updater takes it
+exclusively before every switch, stop or restart. Never unlink a lock file to
+reopen admission. Give a container a stop grace period of 30 seconds.

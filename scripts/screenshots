@@ -17,7 +17,7 @@ OUTPUT = ROOT / ".local" / "screenshots"
 BUILD = ROOT / ".local" / "build"
 COMPOSER = "iOS/AppStore/compose.swift"
 CARDS = ROOT / "iOS" / "AppStore" / "cards"
-INPUTS = ["Core/Package.swift", "Core/Sources", "iOS/App", "iOS/AppStore/cards", "iOS/Avatars", "iOS/Config", "iOS/Lykta.xcodeproj", "iOS/Rendering",
+INPUTS = ["Core/Package.swift", "Core/Sources", "iOS/App", "iOS/AppStore/cards", "iOS/Avatars", "iOS/Config", "iOS/Lykta.xcodeproj", "iOS/Previews", "iOS/Rendering",
           "scripts/screenshots"]
 DEVICE_TYPE = "iPhone 18 Pro"
 SIMULATOR = f"Lykta {DEVICE_TYPE}"
