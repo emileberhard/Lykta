@@ -25,21 +25,21 @@ struct ExampleView: View {
                     .listRowBackground(Color.clear)
                 }
             }
-            if model.phase.isReady && !model.areActivitiesEnabled {
-                Section { ActivitiesOffNotice() }
-            }
-            if let error = model.error {
-                Section { Problem(error) }
-            }
         }
         .listSectionSpacing(.compact)
         .navigationTitle(example.title)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) {
-            ActionButton(title: "Start Live Activity", systemImage: "platter.filled.bottom.and.arrow.down.iphone", working: "Starting…", done: "Sent") {
-                await model.show(example)
+            ExampleActions(error: model.error) {
+                if model.phase.isReady && !model.areActivitiesEnabled {
+                    ActivitiesOffNotice()
+                        .noticeCard()
+                }
+                ActionButton(title: "Start Live Activity", systemImage: "platter.filled.bottom.and.arrow.down.iphone", working: "Starting…", done: "Sent") {
+                    await model.show(example)
+                }
+                .mainAction(isReady: model.phase.isReady && model.areActivitiesEnabled)
             }
-            .mainAction(isReady: model.phase.isReady)
         }
     }
 }

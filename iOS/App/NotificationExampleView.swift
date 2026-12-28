@@ -10,6 +10,11 @@ struct NotificationExampleView: View {
                 NotificationBanner(example: example)
                     .accessibilityElement(children: .combine)
             }
+            if model.phase.isReady, let notifications = model.notifications {
+                NotificationsNotice(settings: notifications) {
+                    await model.allowNotifications()
+                }
+            }
             if let image = example.image.flatMap(UIImage.init(data:)) {
                 Section {
                     Image(uiImage: image)
@@ -19,23 +24,17 @@ struct NotificationExampleView: View {
                         .accessibilityHidden(true)
                 }
             }
-            if model.phase.isReady, let notifications = model.notifications {
-                NotificationsNotice(settings: notifications) {
-                    await model.allowNotifications()
-                }
-            }
-            if let error = model.error {
-                Section { Problem(error) }
-            }
         }
         .listSectionSpacing(.compact)
         .navigationTitle(example.sender)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) {
-            ActionButton(title: "Send Notification", systemImage: "bell.badge", working: "Sending…", done: "Sent") {
-                await model.send(example)
+            ExampleActions(error: model.error) {
+                ActionButton(title: "Send Notification", systemImage: "bell.badge", working: "Sending…", done: "Sent") {
+                    await model.send(example)
+                }
+                .mainAction(isReady: model.phase.isReady)
             }
-            .mainAction(isReady: model.phase.isReady)
         }
     }
 }

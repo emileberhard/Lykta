@@ -20,18 +20,17 @@ struct WidgetExampleView: View {
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
             }
-            if let error = model.error {
-                Section { Problem(error) }
-            }
         }
         .listSectionSpacing(.compact)
         .navigationTitle(example.title)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) {
-            ActionButton(title: "Send Widget", systemImage: "square.and.arrow.up.on.square", working: "Sending…", done: "Sent") {
-                await model.send(example)
+            ExampleActions(error: model.error) {
+                ActionButton(title: "Send Widget", systemImage: "square.and.arrow.up.on.square", working: "Sending…", done: "Sent") {
+                    await model.send(example)
+                }
+                .mainAction(isReady: model.phase.isReady)
             }
-            .mainAction(isReady: model.phase.isReady)
         }
     }
 }
