@@ -309,17 +309,20 @@ struct GatewayTests {
     @Test func aBlockedStoreDoesNotExtendAnEmptyActionWait() async throws {
         let blocked = Signal()
         let release = DispatchSemaphore(value: 0)
-        func stall(_ store: isolated Store) async throws -> Bool {
-            while !store.action.hasWaiters {
-                try await Task.sleep(for: .milliseconds(1))
-            }
+        func stall(_ store: isolated Store) -> Bool? {
+            guard store.action.hasWaiters else { return nil }
             blocked.notify()
             return release.wait(timeout: .now() + 10) == .success
         }
 
         let activity = try await put("pick", Self.question)
         async let page = send("GET", "/v1/actions?after=0&wait=1")
-        async let released = withTaskExecutorPreference(BlockingExecutor()) { try await stall(store) }
+        async let released = withTaskExecutorPreference(BlockingExecutor()) {
+            while true {
+                if let result = await stall(store) { return result }
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        }
         try await blocked.requireChange(since: 0)
         async let pressed = act(Action(id: UUID(), target: .activity(activity.id), input: .button("retry")))
         let response = try await page
