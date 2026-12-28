@@ -567,6 +567,56 @@ struct GatewayTests {
         #expect(try await status("stepper").delivery == "accepted")
     }
 
+    @Test(arguments: UInt64(0)..<12)
+    func theLastStateAndAlertArriveWhateverInterruptsThem(seed: UInt64) async throws {
+        var random = SeededGenerator(state: seed)
+        let started: Identified = try await put("stepper", Self.buttonCounter)
+        try await deliver(at: now)
+        var time = now
+        var sending: Job?
+        var lastAlert: String?
+        var arrived: [Activity] = []
+        func accept(_ job: Job) async throws {
+            try await store.finish(job, Attempt(outcome: .accepted, detail: [:]), now: time)
+            guard case let .activity(update) = job else { return }
+            arrived.append(update.activity)
+        }
+        for step in 1...60 {
+            time += Int.random(in: 1...40, using: &random)
+            switch Int.random(in: 0..<8, using: &random) {
+            case 0:
+                #expect(try await send("PUT", "/v1/activities/stepper", body: ["data": ["count": .number(Double(step * 10))]], at: Double(time)).status == 200)
+            case 1:
+                lastAlert = "Alert \(step)"
+                #expect(try await send("PUT", "/v1/activities/stepper", body: ["alert": ["body": .string("Alert \(step)")]], at: Double(time)).status == 200)
+            case 2:
+                #expect(await act(Action(id: UUID(), target: .activity(started.id), input: .button("up")), at: Double(time)).status == 200)
+            default:
+                guard let job = sending else {
+                    sending = try await store.claim(now: time, limit: 1).first
+                    continue
+                }
+                sending = nil
+                switch Int.random(in: 0..<4, using: &random) {
+                case 0: try await accept(job)
+                case 1: try await store.finish(job, Attempt(outcome: .retry("throttled", throttled: true), detail: [:]), now: time)
+                case 2: try await store.finish(job, Attempt(outcome: .unknown("timed out"), detail: [:]), now: time)
+                default: try await store.recover(now: time)
+                }
+            }
+        }
+        if sending != nil { try await store.recover(now: time) }
+        for _ in 0..<4 {
+            time += 301
+            for job in try await store.claim(now: time, limit: 4) { try await accept(job) }
+        }
+        let detail: Detail = try await send("GET", "/v1/activities/stepper").decoded()
+        #expect(arrived.last?.revision == detail.revision)
+        let alerts = arrived.compactMap { $0.alert?.body }
+        #expect(alerts.last == lastAlert)
+        #expect(Set(alerts).count == alerts.count)
+    }
+
     @Test func aThrottledUpdateStaysImmediateUntilAppleAcceptsIt() async throws {
         try await put("build", Self.start)
         try await deliver(at: now)
