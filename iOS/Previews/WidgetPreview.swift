@@ -5,8 +5,15 @@ import WidgetKit
 struct WidgetPreview: View {
     static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
 
+    private static let accessoryPadding: CGFloat = 12
+
     let layout: WidgetLayout
     let family: WidgetLayout.Family
+
+    static func size(of family: WidgetLayout.Family) -> CGSize {
+        let padding = family.isAccessory ? 2 * accessoryPadding : 0
+        return CGSize(width: family.size.width + padding, height: family.size.height + padding)
+    }
 
     var body: some View {
         if family.isAccessory {
@@ -14,7 +21,7 @@ struct WidgetPreview: View {
                 .frame(width: family.size.width, height: family.size.height)
                 .foregroundStyle(.white)
                 .grayscale(1)
-                .padding(12)
+                .padding(Self.accessoryPadding)
                 .background(LinearGradient(colors: [.indigo, .black], startPoint: .top, endPoint: .bottom), in: Self.shape)
                 .environment(\.colorScheme, .dark)
                 .environment(\.widgetRenderingMode, .vibrant)
