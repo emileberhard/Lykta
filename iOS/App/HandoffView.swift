@@ -46,7 +46,7 @@ struct HandoffView: View {
     }
 }
 
-private struct DelayedProgress: View {
+struct DelayedProgress: View {
     @State private var isShown = false
 
     var body: some View {

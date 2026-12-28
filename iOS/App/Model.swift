@@ -84,6 +84,7 @@ final class Model {
         tapObservation = NotificationCenter.default.addObserver(for: LinkTap.self) { [weak self] in
             self?.open($0)
         }
+        refreshActivities()
     }
 
     func start() {

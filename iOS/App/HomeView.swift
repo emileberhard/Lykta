@@ -5,14 +5,14 @@ struct HomeView: View {
     let model: Model
     @State private var isConfirmingReset = false
     @State private var details: LiveActivity?
-    @State private var copies = 0
+    @State private var isSetupCopied = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
             List {
-                Header()
+                Header(status: status)
                 content
             }
             .listSectionSpacing(.compact)
@@ -20,7 +20,7 @@ struct HomeView: View {
                 Gallery(model: model)
             }
             .safeAreaBar(edge: .bottom) {
-                Actions(model: model)
+                Actions(model: model, isSetupCopied: isSetupCopied)
             }
             .toolbar {
                 ToolbarOverflowMenu {
@@ -28,7 +28,7 @@ struct HomeView: View {
                         Button("Copy Agent Setup", systemImage: "doc.on.doc") {
                             Task {
                                 if await model.copySetup() {
-                                    copies += 1
+                                    isSetupCopied = true
                                 }
                             }
                         }
@@ -52,10 +52,26 @@ struct HomeView: View {
             }
             .animation(.smooth(duration: reduceMotion ? 0.2 : model.showsLockHint ? 0.45 : 0.25), value: model.showsLockHint)
         }
-        .sensoryFeedback(.success, trigger: copies)
+        .sensoryFeedback(.success, trigger: isSetupCopied) { $1 }
+        .task(id: isSetupCopied) {
+            guard isSetupCopied else { return }
+            AccessibilityNotification.Announcement("Setup copied").post()
+            guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+            isSetupCopied = false
+        }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await model.loadExamples()
+        }
+    }
+
+    private var status: Header.Status {
+        if !model.activities.isEmpty {
+            .live
+        } else if model.isAgentConnected {
+            .quiet
+        } else {
+            .introduction
         }
     }
 
@@ -66,7 +82,7 @@ struct HomeView: View {
                                    description: Text("Set LYKTA_GATEWAY_HOST in iOS/Config/Local.xcconfig."))
                 .listRowBackground(Color.clear)
         case .connecting:
-            ProgressView()
+            DelayedProgress()
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
         case let .failed(message):
@@ -95,20 +111,35 @@ struct HomeView: View {
 }
 
 private struct Header: View {
+    enum Status {
+        case introduction, quiet, live
+    }
+
+    let status: Status
+
     var body: some View {
+        let isLive = status == .live
         VStack(spacing: 6) {
             Lights(separation: 0)
-                .frame(height: 104)
-                .padding(.bottom, 18)
+                .frame(height: isLive ? 56 : 104)
+                .padding(.bottom, isLive ? 6 : 18)
             Text("Lykta")
-                .font(.largeTitle.bold())
+                .font(isLive ? .title2.bold() : .largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
-            Text("Your agents on the Lock Screen")
-                .foregroundStyle(.secondary)
+            switch status {
+            case .introduction:
+                Text("Your agents on the Lock Screen")
+                    .foregroundStyle(.secondary)
+            case .quiet:
+                Text("Nothing live right now")
+                    .foregroundStyle(.secondary)
+            case .live:
+                EmptyView()
+            }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
+        .padding(.vertical, isLive ? 8 : 20)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
     }
@@ -116,6 +147,7 @@ private struct Header: View {
 
 private struct Actions: View {
     let model: Model
+    let isSetupCopied: Bool
 
     var body: some View {
         GlassEffectContainer {
@@ -124,20 +156,32 @@ private struct Actions: View {
                     ActionButton(title: "Copy Agent Setup", systemImage: "doc.on.doc", working: "Copying…", done: "Copied") {
                         await model.copySetup()
                     }
-                    .disabled(!model.phase.isReady)
+                    .mainAction(isReady: model.phase.isReady)
                 }
 
                 NavigationLink(value: Gallery.Route()) {
                     Label("Examples", systemImage: "rectangle.stack")
                 }
                 .accessibilityShowsLargeContentViewer()
+                .buttonStyle(.glass)
+                .controlSize(.large)
+                .buttonSizing(.flexible)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .padding(.horizontal)
             }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .buttonSizing(.flexible)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        .padding(.horizontal)
+        .overlay(alignment: .top) {
+            if isSetupCopied {
+                Label("Setup Copied", systemImage: "checkmark")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect()
+                    .alignmentGuide(.top) { $0[.bottom] + 12 }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: isSetupCopied)
     }
 }
 
