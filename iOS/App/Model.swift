@@ -130,6 +130,10 @@ final class Model {
         }
     }
 
+    var problem: String? {
+        if case let .failed(message) = phase { message } else { error }
+    }
+
     var agentActivity: LiveActivity? {
         activities.first { $0.attributes.name != Example.activityName && [.pending, .active, .stale].contains($0.state) }
     }

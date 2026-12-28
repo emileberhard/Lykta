@@ -30,7 +30,7 @@ struct ExampleView: View {
         .navigationTitle(example.title)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) {
-            ExampleActions(error: model.error) {
+            ExampleActions(error: model.problem) {
                 if model.phase.isReady && !model.areActivitiesEnabled {
                     ActivitiesOffNotice()
                         .noticeCard()

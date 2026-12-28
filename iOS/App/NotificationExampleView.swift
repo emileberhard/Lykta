@@ -29,7 +29,7 @@ struct NotificationExampleView: View {
         .navigationTitle(example.sender)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) {
-            ExampleActions(error: model.error) {
+            ExampleActions(error: model.problem) {
                 ActionButton(title: "Send Notification", systemImage: "bell.badge", working: "Sending…", done: "Sent") {
                     await model.send(example)
                 }
