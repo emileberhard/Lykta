@@ -45,7 +45,7 @@ struct ActionMigrationTests {
             DELETE FROM actions WHERE seq IN (SELECT seq FROM (
               SELECT seq, ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY seq DESC) AS n FROM actions) WHERE n > ?)
             """, 1)
-        #expect(try db.query("SELECT id FROM actions").map { try $0.string("id") } == ["toggle"])
+        #expect(try db.query("SELECT id FROM actions").map { try $0["id"] as String } == ["toggle"])
         try db.execute("""
             INSERT INTO widgets (id, device_id, name, title, layout, data, content, requires, revision, created_at, updated_at)
               VALUES ('widget', 'phone', 'water', 'Water', '{}', '{}', '{}', '0.14.0', 1, 0, 0);
@@ -56,8 +56,8 @@ struct ActionMigrationTests {
         let both = try #require(throws: SQLiteError.self) { try db.execute("INSERT INTO actions (id, device_id, activity_id, widget_id, button, at) VALUES ('both', 'phone', 'activity', 'widget', 'go', 22)") }
         #expect(both.message.contains("CHECK constraint failed"))
         try db.execute("DELETE FROM widgets WHERE id = 'widget'")
-        #expect(try db.query("SELECT id FROM actions").map { try $0.string("id") } == ["toggle"])
+        #expect(try db.query("SELECT id FROM actions").map { try $0["id"] as String } == ["toggle"])
         try Schema.migrate(db)
-        #expect(try db.query("SELECT id FROM actions").map { try $0.string("id") } == ["toggle"])
+        #expect(try db.query("SELECT id FROM actions").map { try $0["id"] as String } == ["toggle"])
     }
 }

@@ -338,7 +338,7 @@ actor Store {
         do {
             filled = try prepared.filled(with: data)
             state = try LyktaActivity.ContentState(title: title, layout: filled.json)
-        } catch let error as LayoutError { throw APIError(.invalidLayout, error.description) }
+        } catch { throw APIError(.invalidLayout, error.description) }
         try Self.admit(state, on: device)
         let content = try Self.encoded(state)
         let alert = try request.alert.map(Self.encoded)

@@ -12,7 +12,6 @@ import urllib.error
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
 
 loader = importlib.machinery.SourceFileLoader('updater', str(Path(__file__).with_name('update')))
 updater = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))

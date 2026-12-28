@@ -29,8 +29,10 @@ struct ActionButton: View {
         }
         .disabled(phase == .working)
         .accessibilityShowsLargeContentViewer()
-        .sensoryFeedback(.success, trigger: phase) { $1 == .done }
-        .sensoryFeedback(.error, trigger: phase) { $0 == .working && $1 == .ready }
+        .sensoryFeedback(trigger: phase) { previous, current -> SensoryFeedback? in
+            guard previous == .working else { return nil }
+            return current == .done ? .success : .error
+        }
         .task(id: phase) {
             guard phase == .done, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
             phase = .ready
