@@ -159,7 +159,6 @@ private struct Welcome: View {
                 Text("Continue").fontWeight(.semibold)
             }
             .buttonStyle(.glassProminent)
-            .entrance(isShown, order: 5, reduceMotion: reduceMotion)
         }
         .task {
             guard (try? await Task.sleep(for: .seconds(0.3))) != nil else { return }
@@ -258,11 +257,12 @@ struct Connect: View {
                     Title(isConnected ? "Your Agent Is Connected" : "Connect Your Agent")
                         .id(isConnected)
                         .transition(.replace(reduceMotion: reduceMotion))
-                    Text(isConnected ? "It said hello on this iPhone." : "Paste the setup into Claude Code, Codex or any agent that runs commands.")
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .id(isConnected)
-                        .transition(.replace(reduceMotion: reduceMotion))
+                    if !isConnected {
+                        Text("Paste the setup into Claude Code, Codex or any agent that runs commands.")
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .transition(.replace(reduceMotion: reduceMotion))
+                    }
                 }
                 Arrival(model: model)
             }
