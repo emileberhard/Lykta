@@ -129,7 +129,7 @@ final class Model {
     }
 
     var agentActivity: LiveActivity? {
-        activities.first { $0.attributes.name != Example.activityName && [.pending, .active, .stale].contains($0.state) }
+        activities.first { $0.attributes.name != Example.activityName && $0.state.isShowing }
     }
 
     func open(_ tap: LinkTap) {
@@ -209,7 +209,7 @@ final class Model {
         guard let gateway, let credentials else { return false }
         telemetry.record("app.example", ["example": .string(example.id)])
         let name = Example.activityName
-        let isShowing = Activity<LyktaActivity>.activities.contains { $0.attributes.name == name && [.pending, .active, .stale].contains($0.activityState) }
+        let isShowing = Activity<LyktaActivity>.activities.contains { $0.attributes.name == name && ObservedState($0.activityState).isShowing }
         let isSent = await showingErrors("example") {
             if !isShowing {
                 try await gateway.endActivity(name, agentToken: credentials.agentToken)
@@ -393,8 +393,7 @@ final class Model {
     }
 
     fileprivate nonisolated static func milliseconds(since start: ContinuousClock.Instant) -> Double {
-        let elapsed = start.duration(to: .now).components
-        return (Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15).rounded()
+        (start.duration(to: .now) / .milliseconds(1)).rounded()
     }
 
     func reset() async {
@@ -744,7 +743,7 @@ struct LiveActivity: Identifiable, Equatable {
     let isEnding: Bool
 
     var canEnd: Bool {
-        times != nil && !isEnding && [.pending, .active, .stale].contains(state)
+        times != nil && !isEnding && state.isShowing
     }
 }
 
@@ -785,9 +784,8 @@ private nonisolated enum TapUpdate {
         guard let shown = Activity<LyktaActivity>.activities.first(where: { $0.attributes.id == id }) else {
             return .missing
         }
-        guard [.pending, .active, .stale].contains(shown.activityState) else {
-            return .state(ObservedState(shown.activityState))
-        }
+        let state = ObservedState(shown.activityState)
+        guard state.isShowing else { return .state(state) }
         let current = shown.content.state.fingerprint
         let next = update.contentState.fingerprint
         let content = ActivityContent(state: update.contentState,
@@ -802,6 +800,13 @@ private nonisolated enum TapUpdate {
 }
 
 private extension ObservedState {
+    nonisolated var isShowing: Bool {
+        switch self {
+        case .pending, .active, .stale: true
+        case .ended, .dismissed, .unknown: false
+        }
+    }
+
     nonisolated init(_ state: ActivityState) {
         self = switch state {
         case .pending: .pending
