@@ -24,9 +24,9 @@ struct WidgetEntryView: View {
             WidgetView(layout: layout, family: family, widget: widget, isStale: isStale)
                 .containerBackground(for: .widget) { WidgetBackground(background: layout.background, isStale: isStale) }
         case let .unreachable(title):
-            Notice(title: title, detail: "Can’t reach the gateway", symbol: "wifi.exclamationmark")
+            Notice(title: title, detail: "Can’t update right now", symbol: "wifi.exclamationmark")
         case let .removed(title):
-            Notice(title: title, detail: "Removed", symbol: "xmark.circle")
+            Notice(title: title, detail: "Removed. Edit this widget to choose another.", symbol: "xmark.circle")
         case let .updateApp(title):
             Notice(title: title, detail: "Update Lykta to show this widget.", symbol: "arrow.down.app")
         case let .unsupported(title):
@@ -34,9 +34,9 @@ struct WidgetEntryView: View {
         case let .notLoaded(title):
             Notice(title: title, detail: "Loads once added", symbol: "square.dashed")
         case .signedOut:
-            Notice(title: "Lykta", detail: "Open Lykta to connect it to your gateway.", symbol: "person.crop.circle.badge.questionmark")
+            Notice(title: "Lykta", detail: "Open Lykta to connect.", symbol: "person.crop.circle.badge.questionmark")
         case .choose:
-            Notice(title: "Lykta", detail: "Choose a widget", symbol: "square.dashed")
+            Notice(title: "Lykta", detail: "Edit this widget to choose one.", symbol: "square.dashed")
         }
     }
 }
