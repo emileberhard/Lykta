@@ -25,7 +25,7 @@ boundary below. `CLAUDE.md` is a symlink to this file.
 | `.agents/skills/self-host` | Setting up a gateway and app build |
 | `scripts/screenshots`, `iOS/AppStore/compose.swift`, `iOS/AppStore/cards`, `iOS/App/Capture.swift` | The App Store slides: the script that captures the Debug app on a simulator, caches the captures by the files that draw them and composes the slides, the composer, the cards the slides show, and the capture mode, which renders those cards' Lock Screen views, widgets and notification avatars |
 | `scripts/app-store-connect` | Taking a release's build through App Store Connect: What to Test and TestFlight review for the external groups, then the App Store version's version string, What's New, screenshots, build and App Review submission |
-| `.xcode-version`, `scripts/select-xcode` | The Xcode version CI and releases require |
+| `.xcode-version`, `scripts/select-xcode` | The Xcode version CI, releases, `just ios` and `just screenshots` use |
 | `iOS/Config/entitlements.json`, `scripts/sign-bundles` | The entitlements every shipping bundle claims before export and must retain afterwards |
 | `scripts/render`, `iOS/Render`, `iOS/Widgets/RenderPreviews.swift` | The render tool; its engine, `LyktaRender`, a Mac Catalyst app that draws requests through `iOS/Previews` and answers on its standard output; its `--worker` mode, which keeps its own renderer running for as long as the worker runs and draws the gateway's previews; and the activity and widget previews it drives with `--xcode`, which show the layouts staged in `.local/render` |
 | `deploy/mac-render` | The LaunchAgent that keeps a render worker running on a Mac from the release its gateway runs |
@@ -322,8 +322,8 @@ maintainer, because the App Store privacy label must match.
 
 | Command | Use |
 | --- | --- |
-| `just test` | Core and gateway tests, then `scripts/check-cli` with sh and PowerShell; CI runs them on Linux |
-| `just ios` | Compile the app and its extensions, and `LyktaRender` for Mac Catalyst, without signing |
+| `just test` | Release and deploy tool tests, Core and gateway tests, then `scripts/check-cli` with sh and PowerShell; CI runs them on Linux |
+| `just ios` | Compile the app and its extensions, and `LyktaRender` for Mac Catalyst, without signing, with the Xcode in `.xcode-version` |
 | `just gateway` | Run the gateway locally with `LYKTA_*` settings |
 | `just image` | Build the gateway container |
 | `just evals <options>` | Run the fresh agents in `evals/job.yaml`, twice each, on every task in `evals/tasks` against a simulated phone and check each trial; options go to `harbor run` and override the job, such as `--include-task-name train` or `--agent codex --model gpt-6.1-sol`, and `~/.config/lykta/evals.env` sets endpoints and keys. Transcripts, rewards and the gateway's events land in `.local/evals`, and the run ends with each agent's tokens and timings from `scripts/eval-metrics`; read the trials with `harbor view .local/evals` |

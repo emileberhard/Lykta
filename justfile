@@ -1,8 +1,10 @@
 default:
     @just --list
 
-# Run the core and gateway tests, then both lykta scripts against a simulated gateway
+# Run the release and deploy tool tests, the core and gateway tests, then both lykta scripts against a simulated gateway
 test:
+    python3 -m unittest discover -s scripts/tests
+    python3 -m unittest discover -s deploy/vps
     swift test --package-path Core
     swift test --package-path Gateway
     scripts/check-cli
@@ -18,7 +20,11 @@ render *args:
 
 # Compose the App Store screenshots into .local/screenshots, capturing the app only when its UI changed
 screenshots:
-    @scripts/screenshots
+    #!/usr/bin/env bash
+    set -euo pipefail
+    DEVELOPER_DIR=$(scripts/select-xcode)
+    export DEVELOPER_DIR
+    scripts/screenshots
 
 # Build the gateway container image
 image:
@@ -40,7 +46,11 @@ evals *args: image
     [ -d ".local/evals/$job" ] && scripts/eval-metrics ".local/evals/$job"
     exit $status
 
-# Compile the app and its extensions for iOS, and the renderer for Mac Catalyst, without signing
+# Compile the app and its extensions for iOS, and the renderer for Mac Catalyst, without signing, with the Xcode in .xcode-version
 ios:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    DEVELOPER_DIR=$(scripts/select-xcode)
+    export DEVELOPER_DIR
     xcodebuild -project iOS/Lykta.xcodeproj -scheme Lykta -destination 'generic/platform=iOS' -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO build
     xcodebuild -project iOS/Lykta.xcodeproj -scheme LyktaRender -destination 'generic/platform=macOS,variant=Mac Catalyst' -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO build
