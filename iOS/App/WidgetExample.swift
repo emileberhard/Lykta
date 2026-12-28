@@ -8,12 +8,12 @@ nonisolated struct WidgetExample: Identifiable, Sendable {
 
     static let widgetName = "example"
 
-    let id: String
-    let title: String
     let layout: WidgetLayout
     let families: [WidgetLayout.Family]
-    private let fields: [String: JSONValue]
+    private let file: ExampleFile
 
+    var id: String { file.id }
+    var title: String { file.title }
     var route: Route { Route(id: id) }
 
     @concurrent static func load(from folder: URL, at date: Date) async throws -> [WidgetExample] {
@@ -21,23 +21,11 @@ nonisolated struct WidgetExample: Identifiable, Sendable {
     }
 
     private init(file: URL, at date: Date) throws {
-        guard case let .object(fields) = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file)),
-              case let .string(title) = fields["title"], let layout = fields["layout"] else {
-            throw LayoutError("expected a PUT body with a title and a layout")
-        }
-        id = file.deletingPathExtension().lastPathComponent
-        self.title = title
-        self.fields = fields
-        let widget = try WidgetLayout(json: layout.filled(with: Self.data(fields["data"], at: date), for: .widget).json)
-        self.layout = widget
+        self.file = try ExampleFile(file)
+        let widget = try WidgetLayout(json: self.file.layout(for: .widget, at: date).json)
+        layout = widget
         families = WidgetLayout.Family.allCases.filter { widget.presentations[$0] != nil }
     }
 
-    func request(at date: Date) -> JSONValue {
-        .object(fields.merging(["data": Self.data(fields["data"], at: date)]) { $1 })
-    }
-
-    private static func data(_ data: JSONValue?, at date: Date) -> JSONValue {
-        (data ?? .object([:])).movingExampleTimes(to: date)
-    }
+    func request(at date: Date) -> JSONValue { file.request(at: date) }
 }
