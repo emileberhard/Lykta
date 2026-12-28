@@ -11,14 +11,6 @@ VPS. TestFlight success promotes it to a full release. The simpler alternative,
 building on the VPS, risks starving llm-router; a public-repository self-hosted
 runner would violate the private-repository runner boundary.
 
-The bootstrap is release `0.17.0`, commit
-`aaadd86870d155015fe0ed4c39355944e0b758a5`, built on emils-linux and copied
-to the VPS with SHA-256
-`d925698241992de75f88ff1c8e54960242e7fc07494dd4f527f3076934d09407` checked
-on both hosts. It predates the attested release pipeline and is not attested.
-Future releases must pass verification; do not treat this bootstrap exception
-as a fallback for them.
-
 `install` installs the units, pinned GitHub CLI and scripts without starting
 them. Provision APNs keys at `/etc/lykta/apns-development.p8` and
 `/etc/lykta/apns-production.p8` and the dedicated tunnel credential at
@@ -65,13 +57,10 @@ runuser -u lykta -- env LYKTA_DATABASE=/var/lib/lykta/lykta.sqlite /opt/lykta/cu
 
 Remove that private file after use.
 
-Only one real gateway may hold the APNs keys. To migrate, fence the Mini's
-automatic deployer, drain and stop its gateway and tunnel, take a `VACUUM INTO`
-copy after the writer stops, verify its integrity and copy digest, then start
-the VPS gateway and dedicated tunnel. Keep the stopped Mini copy until the VPS
-has delivered real notifications and has an R2 snapshot. To roll back after
-the VPS has accepted writes, fence it and move its current consistent database
-back first. A second test gateway uses `simulate` without APNs keys.
+Only one real gateway may hold the APNs keys. To move it to another host, stop
+the old gateway and tunnel first, then take a `VACUUM INTO` copy and verify its
+integrity and digest before starting the new one. Move back the same way, with
+the current database. A second test gateway uses `simulate` without APNs keys.
 
 Backups use the separate EU `lykta-backups` R2 bucket, not the indefinitely
 locked service-state repository. Every six hours the gateway creates a
@@ -93,12 +82,10 @@ cannot meet the deletion policy because snapshots share old pack objects.
 
 ### Planned restarts
 
-Roll out a participating gateway and the unit setting
-`LYKTA_ADMISSION_FILE=/var/lib/lykta/admission` together during an idle
-window before enabling this updater. Only use it with participating
-binaries, including the rollback target. The gateway creates the admission
-files. Missing files stop the update. Never remove or replace them while
-either side runs.
+The gateway creates the admission files named by `LYKTA_ADMISSION_FILE`.
+Missing files stop the update. Never remove or replace them while either side
+runs, and only update between binaries that support them, including the
+rollback target.
 
 A host maintenance owner must take the same exclusive locks in order.
 Hold `/var/lib/lykta-deploy/update.lock` through recovery and health.
