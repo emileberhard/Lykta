@@ -19,9 +19,7 @@ struct Enrolment: Sendable {
     }
 
     func challenge(now: Int) -> Data {
-        var issued = withUnsafeBytes(of: Int64(now).bigEndian) { Data($0) }
-        var generator = SystemRandomNumberGenerator()
-        issued += Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+        let issued: Data = withUnsafeBytes(of: Int64(now).bigEndian) { Data($0) } + randomBytes(16)
         return issued + Data(HMAC<SHA256>.authenticationCode(for: issued, using: key))
     }
 

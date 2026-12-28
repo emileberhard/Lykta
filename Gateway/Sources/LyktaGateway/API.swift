@@ -99,8 +99,8 @@ struct API: Sendable {
         return ("skill/\(path)", HTTPResponse(status: 200, contentType: type, body: body))
     })
 
-    private static let skillDigest = Store.hex(Array(SHA256.hash(data: Data(skillFiles.sorted { $0.key < $1.key }
-        .map { path, body in "\(Store.hex(Array(SHA256.hash(data: Data(body)))))  \(path)\n" }.joined().utf8))))
+    private static let skillDigest = SHA256.hash(data: Data(skillFiles.sorted { $0.key < $1.key }
+        .map { path, body in "\(SHA256.hash(data: Data(body)).hex)  \(path)\n" }.joined().utf8)).hex
 
     private func route(_ request: HTTPRequest, arrival: TimeInterval) async throws -> HTTPResponse {
         let now = Int(arrival)
@@ -234,7 +234,7 @@ struct API: Sendable {
             let device = try await agent(request)
             let name = try Self.name(path[2])
             let wait = try Self.wait(request)
-            let result = try await store.putWidget(device, name: name, request: try Self.decode(request.body), now: now)
+            let result = try await store.putWidget(device, name: name, request: try Self.widgetRequest(request.body), now: now)
             if wait > 0 {
                 try await waiting(wait, on: store.changes) { try await store.widgetAttempted(device, id: result.id, deadline: now + wait, now: Self.now()) }
             }
@@ -263,7 +263,7 @@ struct API: Sendable {
                 presentations = ["lock", "expanded", "compact", "minimal"]
                 warnings = try activity.pressWarnings(for: device.layoutVersion, now: now)
             case "widgets":
-                input = try await store.renderWidget(device, name: name, request: try Self.decode(request.body), now: now)
+                input = try await store.renderWidget(device, name: name, request: try Self.widgetRequest(request.body), now: now)
                 presentations = ["small", "medium", "large", "circular", "rectangular", "inline"]
             case "notifications":
                 input = try await store.renderNotification(device, request: try NotificationRequest.decode(try Self.decode(request.body)))
@@ -425,13 +425,7 @@ struct API: Sendable {
     }
 
     private static func activityRequest(_ body: [UInt8]) throws -> ActivityRequest {
-        guard case let .object(fields) = try decode(body) as JSONValue else { throw invalid("Send a JSON object.") }
-        let allowed = Set(ActivityRequest.CodingKeys.allCases.map(\.rawValue))
-        if let key = fields.keys.first(where: { !allowed.contains($0) }) {
-            throw invalid("Unknown key \"\(key)\"; expected \(allowed.sorted().joined(separator: ", ")).")
-        }
-        let request: ActivityRequest = try decode(body)
-        guard request.title.map({ (1...120).contains($0.count) }) != false else { throw invalid("title must be 1 to 120 characters.") }
+        let request: ActivityRequest = try contentRequest(body)
         guard request.alert.map({ (1...200).contains($0.body.count) && ($0.title?.count ?? 0) <= 120 }) != false else {
             throw invalid("alert title must be at most 120 characters and body 1 to 200.")
         }
@@ -439,8 +433,25 @@ struct API: Sendable {
         guard request.staleAfter.map({ (1...lifetime).contains($0) }) != false else { throw invalid("staleAfter must be 1 to \(lifetime) seconds.") }
         guard request.endAfter.map({ (1...lifetime).contains($0) }) != false else { throw invalid("endAfter must be 1 to \(lifetime) seconds.") }
         guard request.relevance.map({ (0...100).contains($0) }) != false else { throw invalid("relevance must be 0 to 100.") }
-        guard request.ifRevision.map({ $0 >= 1 }) != false else { throw invalid("ifRevision must be a revision from GET /v1/activities/{name}.") }
-        guard request.cursor.map({ $0 >= 0 }) != false else { throw invalid("$.cursor must be a whole number 0 or greater.") }
+        return request
+    }
+
+    private static func widgetRequest(_ body: [UInt8]) throws -> WidgetRequest {
+        let request: WidgetRequest = try contentRequest(body)
+        guard request.staleAfter.map({ $0 > 0 }) != false else { throw invalid("staleAfter must be positive seconds.") }
+        return request
+    }
+
+    private static func contentRequest<Request: ContentRequest>(_ body: [UInt8]) throws -> Request {
+        guard case let .object(fields) = try decode(body) as JSONValue else { throw invalid("Send a JSON object.") }
+        let allowed = Set(Request.CodingKeys.allCases.map(\.stringValue))
+        if let key = fields.keys.first(where: { !allowed.contains($0) }) {
+            throw invalid("\(key): unknown key; expected \(allowed.sorted().joined(separator: ", ")).")
+        }
+        let request: Request = try decode(body)
+        guard request.title.map({ (1...120).contains($0.count) }) != false else { throw invalid("title must be 1 to 120 characters.") }
+        guard request.ifRevision.map({ $0 >= 1 }) != false else { throw invalid("ifRevision must be a revision the gateway returned.") }
+        guard request.cursor.map({ $0 >= 0 }) != false else { throw invalid("cursor must be a whole number 0 or greater.") }
         let paths = request.now?.keys.sorted() ?? []
         if let path = paths.first(where: { !(1...256).contains($0.utf8.count) || $0.contains("{{") || $0.split(separator: ".", omittingEmptySubsequences: false).contains("") }) {
             throw invalid("now: \"\(path)\" is not a data path such as \"timer.ends\".")

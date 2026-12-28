@@ -325,7 +325,7 @@ actor Store {
             throw APIError(.invalidRequest, "Starting an activity needs a title and a layout.")
         }
         let currentData = try current.map { try JSONValue(stored: $0.data) }
-        var data = try Self.changing(currentData, data: request.data, set: request.set, offsets: request.now, at: now, field: "now")
+        var data = try Self.changing(currentData, data: request.data, set: request.set, offsets: request.now, at: now)
         var kept: [String] = []
         if let current, let currentData, let cursor = request.cursor {
             (data, kept) = try keeping(data, from: currentData, for: .activity(current.id), on: device, after: cursor, partial: request.set != nil)
@@ -579,20 +579,13 @@ actor Store {
     }
 
     private func prepareNotification(_ request: NotificationRequest, on device: Device) throws -> (NotificationRequest, PackedNode?) {
-        let link = Layout.Requirement.notificationLink
-        if request.link != nil, let draws = Self.draws(link.version, on: device) {
-            throw APIError(.appUpdateRequired, "\(link.path) uses \(link.feature), which needs Lykta \(link.version) or later, and \(draws). "
-                           + "Ask the user to update Lykta and open it once, or send the notification without it.")
-        }
+        if request.link != nil { try Self.admit(.notificationLink, on: device, otherwise: "send the notification without it") }
         guard case let .drawing(template)? = request.sender.avatar else { return (request, nil) }
         let (node, admitted) = try expanding(template, on: device) { saved throws(LayoutError) in
             let prepared = try PreparedNode(template, saved: saved, at: "sender.avatar")
             return (prepared.value, try prepared.admittingAvatar())
         }
-        let requirement = admitted.requirement
-        if let draws = Self.draws(requirement.version, on: device) {
-            throw APIError(.appUpdateRequired, "sender.avatar uses \(requirement.feature), which needs Lykta \(requirement.version) or later, and \(draws). Ask the user to update Lykta and open it once.")
-        }
+        try Self.admit(admitted.requirement, on: device, otherwise: nil)
         return (NotificationRequest(sender: .init(id: request.sender.id, name: request.sender.name, avatar: .drawing(node)),
                                     body: request.body, sound: request.sound, image: request.image, link: request.link), admitted.drawing)
     }
@@ -612,7 +605,7 @@ actor Store {
 
     func putMedium(_ device: Device, bytes: [UInt8], now: Int) throws -> (status: MediumStatus, created: Bool) {
         let medium = try Medium.validate(bytes)
-        let hash = Self.hex(Array(SHA256.hash(data: Data(bytes))))
+        let hash = SHA256.hash(data: Data(bytes)).hex
         return try db.transaction {
             try db.run("DELETE FROM media WHERE device_id = ? AND used_at <= ?", device.id, now - Self.mediaRetention)
             if let row = try db.query("SELECT id FROM media WHERE device_id = ? AND hash = ?", device.id, hash).first {
@@ -782,9 +775,8 @@ actor Store {
             } else {
                 try db.run("UPDATE activities SET tapped_at = ? WHERE id = ?", now, activity.id)
             }
-            let elapsed = started.duration(to: .now).components
             detail["seq"] = .number(Double(sequence))
-            detail["ms"] = .number(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
+            detail["ms"] = .number(started.duration(to: .now) / .milliseconds(1))
             detail["fingerprint"] = .string(fingerprint)
             detail["stamp"] = pressed.map { .number($0.press.stamp) } ?? .null
             detail["revision"] = .number(Double((pressed?.activity ?? activity).revision))
@@ -808,7 +800,7 @@ actor Store {
     }
 
     private static func changing(_ current: JSONValue?, data replacement: JSONValue?, set: [String: JSONValue]?,
-                                 offsets: [String: Double]?, at now: Int, field: String) throws(APIError) -> JSONValue {
+                                 offsets: [String: Double]?, at now: Int) throws(APIError) -> JSONValue {
         var data = replacement ?? current ?? .object([:])
         if let set {
             guard replacement == nil, !set.isEmpty, current != nil else {
@@ -832,7 +824,7 @@ actor Store {
         }
         for (path, offset) in offsets ?? [:] {
             do { data = try data.setting(path, to: .number(Double(now) + offset)) }
-            catch { throw APIError(.invalidRequest, "\(field): \(error)") }
+            catch { throw APIError(.invalidRequest, "now: \(error)") }
         }
         return data
     }
@@ -1184,9 +1176,14 @@ actor Store {
     }
 
     private static func admit(_ state: LyktaActivity.ContentState, on device: Device) throws {
-        guard let requirement = state.layout?.requirement, let draws = draws(requirement.version, on: device) else { return }
+        guard let requirement = state.layout?.requirement else { return }
+        try admit(requirement, on: device, otherwise: "send the layout without it")
+    }
+
+    private static func admit(_ requirement: Layout.Requirement, on device: Device, otherwise alternative: String?) throws {
+        guard let draws = draws(requirement.version, on: device) else { return }
         throw APIError(.appUpdateRequired, "\(requirement.path) uses \(requirement.feature), which needs Lykta \(requirement.version) or later, and \(draws). "
-                       + "Ask the user to update Lykta and open it once, or send the layout without it.")
+                       + "Ask the user to update Lykta and open it once\(alternative.map { ", or \($0)" } ?? "").")
     }
 
     private static func measure(_ activity: Activity, contentState: LyktaActivity.ContentState, filled: JSONValue, on device: Device, now: Int) throws -> Int {
@@ -1286,20 +1283,15 @@ actor Store {
     }
 
     private static func token(_ prefix: String) -> String {
-        var generator = SystemRandomNumberGenerator()
-        return prefix + hex((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+        prefix + randomBytes(32).hex
     }
 
     static func hash(_ token: String) -> String {
-        hex(Array(SHA256.hash(data: Data(token.utf8))))
+        SHA256.hash(data: Data(token.utf8)).hex
     }
 
     private static func megabytes(_ bytes: Int) -> String {
         String(format: "%.1f", Double(bytes) / Double(1 << 20))
-    }
-
-    static func hex(_ bytes: [UInt8]) -> String {
-        bytes.map { String($0 >> 4, radix: 16) + String($0 & 0xF, radix: 16) }.joined()
     }
 }
 
@@ -1392,7 +1384,7 @@ extension Store {
         guard let title = request.title ?? current?.title, let template = request.layout ?? current?.layout else {
             throw APIError(.invalidRequest, "Creating a widget needs a title and a layout.")
         }
-        var data = try Self.changing(current?.data, data: request.data, set: request.set, offsets: request.now, at: now, field: "$.now")
+        var data = try Self.changing(current?.data, data: request.data, set: request.set, offsets: request.now, at: now)
         var kept: [String] = []
         if let current, let cursor = request.cursor {
             (data, kept) = try keeping(data, from: current.data, for: .widget(current.id), on: device, after: cursor, partial: request.set != nil)
@@ -1412,10 +1404,7 @@ extension Store {
             admitted = try WidgetLayout(json: content.json)
         } catch { throw APIError(.invalidLayout, error.description) }
         guard let requirement = admitted.requirement else { preconditionFailure("Every widget records its presentation's required version") }
-        if let draws = Self.draws(requirement.version, on: device) {
-            throw APIError(.appUpdateRequired, "\(requirement.path) uses \(requirement.feature), which needs Lykta \(requirement.version) or later, and \(draws). "
-                           + "Ask the user to update Lykta and open it once.")
-        }
+        try admit(requirement, on: device, otherwise: nil)
         return (layout, content, requirement)
     }
 

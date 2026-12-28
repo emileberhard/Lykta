@@ -11,7 +11,15 @@ struct Alert: Codable, Equatable, Sendable {
     let sound: Bool?
 }
 
-struct ActivityRequest: Decodable, Sendable {
+protocol ContentRequest: Decodable {
+    associatedtype CodingKeys: CodingKey & CaseIterable
+    var title: String? { get }
+    var now: [String: Double]? { get }
+    var ifRevision: Int? { get }
+    var cursor: Int64? { get }
+}
+
+struct ActivityRequest: ContentRequest, Sendable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case title, layout, data, set, now, alert, staleAfter, endAfter, relevance, ifRevision, cursor
     }

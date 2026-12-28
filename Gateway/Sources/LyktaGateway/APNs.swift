@@ -166,10 +166,7 @@ final class APNs: PushService {
             let now = ContinuousClock.now
             return times.updateValue(now, forKey: host).map { $0.duration(to: now) }
         }
-        onRequest(idle.map {
-            let elapsed = $0.components
-            return (Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15).rounded()
-        })
+        onRequest(idle.map { ($0 / .milliseconds(1)).rounded() })
         do {
             (data, response) = try await session.data(for: request)
         } catch let error as URLError where [.cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet].contains(error.code) {
