@@ -11,6 +11,28 @@ struct ActivitiesOffNotice: View {
     }
 }
 
+struct ForgottenNotice: View {
+    let model: Model
+    @State private var isConfirmingReset = false
+
+    var body: some View {
+        Notice(Problem("The gateway no longer knows this iPhone."), action: "Reset") { isConfirmingReset = true }
+            .resetConfirmation(isPresented: $isConfirmingReset, model: model)
+    }
+}
+
+extension View {
+    func resetConfirmation(isPresented: Binding<Bool>, model: Model) -> some View {
+        confirmationDialog("Reset Lykta?", isPresented: isPresented) {
+            Button("Reset", role: .destructive) {
+                Task { await model.reset() }
+            }
+        } message: {
+            Text("Ends every activity, deletes your widgets and disconnects your agents. To connect one again, give it a new setup.")
+        }
+    }
+}
+
 struct NotificationsNotice: View {
     let settings: NotificationSettings
     let allow: () async -> Void

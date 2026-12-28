@@ -312,6 +312,9 @@ struct Connect: View {
         .animation(.smooth(duration: 0.4), value: model.phase.isReady)
         .sensoryFeedback(.success, trigger: copies)
         .sensoryFeedback(.success, trigger: isConnected) { !$0 && $1 }
+        .onChange(of: model.phase.isReady) { _, isReady in
+            if !isReady { progress = .ready }
+        }
         .onChange(of: isConnected) { _, isConnected in
             guard isConnected else { return }
             AccessibilityNotification.Announcement("Your agent is connected").post()
@@ -429,6 +432,9 @@ private struct Arrival: View {
                         .card()
                 case let .failed(message):
                     Notice(Problem(message), action: "Try Again") { model.start() }
+                        .card()
+                case .forgotten:
+                    ForgottenNotice(model: model)
                         .card()
                 case .connecting, .ready:
                     if !model.areActivitiesEnabled {

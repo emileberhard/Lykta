@@ -38,13 +38,7 @@ struct HomeView: View {
                         .disabled(!model.isRegistered)
                 }
             }
-            .confirmationDialog("Reset Lykta?", isPresented: $isConfirmingReset) {
-                Button("Reset", role: .destructive) {
-                    Task { await model.reset() }
-                }
-            } message: {
-                Text("Ends every activity, deletes this phone from the gateway and replaces the agent token.")
-            }
+            .resetConfirmation(isPresented: $isConfirmingReset, model: model)
             .sheet(item: $details) { activity in
                 ActivityDetails(model: model, id: activity.id)
             }
@@ -79,6 +73,8 @@ struct HomeView: View {
             Section {
                 Notice(Problem(message), action: "Try Again") { model.start() }
             }
+        case .forgotten:
+            Section { ForgottenNotice(model: model) }
         case .ready:
             if !model.areActivitiesEnabled {
                 Section { ActivitiesOffNotice() }
@@ -214,5 +210,9 @@ extension LiveActivity {
 
 #Preview("Unavailable") {
     HomeView(model: .preview(.failed("The Internet connection appears to be offline.")))
+}
+
+#Preview("Forgotten") {
+    HomeView(model: .preview(.forgotten))
 }
 #endif
