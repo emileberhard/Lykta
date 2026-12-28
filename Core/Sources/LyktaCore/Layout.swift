@@ -79,7 +79,7 @@ public struct Layout: Decodable, Sendable {
         minimal = try fields.required("minimal")
         expanded = try fields.optional("expanded")
         small = try fields.optional("small")
-        if (try? fields.nestedContainer(keyedBy: Key.self, forKey: Key(stringValue: "background"))) != nil {
+        if (try? fields.nestedContainer(keyedBy: Key.self, forKey: "background")) != nil {
             throw fields.invalid("an activity's background is one color; put a gradient or drawing in a background modifier on lockScreen", at: "background")
         }
         background = try fields.optional("background")
@@ -205,12 +205,7 @@ public struct Node: Decodable, Equatable, Sendable {
     }
 
     var fitsOneLine: Bool {
-        let lineModifiers = modifiers.filter {
-            switch $0 {
-            case .privacySensitive: false
-            default: true
-            }
-        }
+        let lineModifiers = modifiers.filter { $0 != .privacySensitive }
         switch content {
         case .text, .symbol, .date, .timer: return lineModifiers.allSatisfy(\.isTextModifier)
         case let .concat(parts):
@@ -225,13 +220,16 @@ public struct Node: Decodable, Equatable, Sendable {
         content.children + Self.overlays(modifiers)
     }
 
+    var visible: [Node] {
+        content.visible + Self.overlays(modifiers)
+    }
+
     var descendants: [Node] {
         [self] + children.flatMap(\.descendants)
     }
 
     public var shown: [Node] {
-        let branch = if case let .conditional(.value(holds), then, otherwise) = content { [holds ? then : otherwise].compactMap(\.self) } else { content.children }
-        return [self] + (branch + Self.overlays(modifiers)).flatMap(\.shown)
+        [self] + visible.flatMap(\.shown)
     }
 
     static func overlays(_ modifiers: [Modifier]) -> [Node] {
@@ -513,6 +511,10 @@ extension Node {
             case let .grid(rows, _, _, _): rows.flatMap(\.self)
             case .text, .symbol, .timer, .date, .shape, .svg, .spacer, .divider, .progress, .chart, .accessoryBackground: []
             }
+        }
+
+        var visible: [Node] {
+            if case let .conditional(.value(holds), then, otherwise) = self { [holds ? then : otherwise].compactMap(\.self) } else { children }
         }
     }
 }

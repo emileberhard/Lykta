@@ -312,14 +312,14 @@ private extension Node {
     var controls: [Control] { shown.compactMap(\.control) }
 
     var stackedControls: Set<Control> {
-        let parts = (content.visible + Self.overlays(modifiers)).filter { !$0.controls.isEmpty }
+        let parts = visible.filter { !$0.controls.isEmpty }
         let isLayered = content.stacksItsChildren || Self.overlays(modifiers).contains { !$0.controls.isEmpty }
         if parts.count + (control == nil ? 0 : 1) > 1, isLayered || parts.contains(where: \.movesControls) { return Set(controls) }
         return parts.reduce(into: []) { $0.formUnion($1.stackedControls) }
     }
 
     private var movesControls: Bool {
-        !controls.isEmpty && (modifiers.contains(where: \.isMove) || (content.visible + Self.overlays(modifiers)).contains(where: \.movesControls))
+        !controls.isEmpty && (modifiers.contains(where: \.isMove) || visible.contains(where: \.movesControls))
     }
 
     var spills: Bool {
@@ -470,10 +470,6 @@ private extension Node {
 }
 
 private extension Node.Content {
-    var visible: [Node] {
-        if case let .conditional(.value(holds), then, otherwise) = self { [holds ? then : otherwise].compactMap(\.self) } else { children }
-    }
-
     var stacksItsChildren: Bool {
         switch self {
         case .zstack: true

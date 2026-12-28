@@ -70,15 +70,15 @@ public struct Registration: Codable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: Key.self)
-        try fields.encode(environment, forKey: Key(stringValue: "environment"))
-        try fields.encode(appVersion, forKey: Key(stringValue: "appVersion"))
+        try fields.encode(environment, forKey: "environment")
+        try fields.encode(appVersion, forKey: "appVersion")
         switch proof {
         case let .attestation(keyID, object, challenge):
-            try fields.encode(keyID, forKey: Key(stringValue: "keyID"))
-            try fields.encode(object, forKey: Key(stringValue: "attestation"))
-            try fields.encode(challenge, forKey: Key(stringValue: "challenge"))
+            try fields.encode(keyID, forKey: "keyID")
+            try fields.encode(object, forKey: "attestation")
+            try fields.encode(challenge, forKey: "challenge")
         case let .invite(code):
-            try fields.encode(code, forKey: Key(stringValue: "invite"))
+            try fields.encode(code, forKey: "invite")
         }
     }
 }
@@ -185,10 +185,10 @@ public struct ActivityTimes: Codable, Equatable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: Key.self)
-        try fields.encode(id, forKey: Key(stringValue: "id"))
-        try fields.encode(startedAt.formatted(.iso8601), forKey: Key(stringValue: "startedAt"))
-        try fields.encodeIfPresent(updatedAt?.formatted(.iso8601), forKey: Key(stringValue: "updatedAt"))
-        try fields.encode(endsAt.formatted(.iso8601), forKey: Key(stringValue: "endsAt"))
+        try fields.encode(id, forKey: "id")
+        try fields.encode(startedAt.formatted(.iso8601), forKey: "startedAt")
+        try fields.encodeIfPresent(updatedAt?.formatted(.iso8601), forKey: "updatedAt")
+        try fields.encode(endsAt.formatted(.iso8601), forKey: "endsAt")
     }
 }
 
@@ -208,10 +208,10 @@ public struct Action: Codable, Equatable, Sendable {
             var fields = encoder.container(keyedBy: Key.self)
             switch self {
             case let .button(name):
-                try fields.encode(name, forKey: Key(stringValue: "button"))
+                try fields.encode(name, forKey: "button")
             case let .toggle(path, isOn):
-                try fields.encode(path, forKey: Key(stringValue: "toggle"))
-                try fields.encode(isOn, forKey: Key(stringValue: "isOn"))
+                try fields.encode(path, forKey: "toggle")
+                try fields.encode(isOn, forKey: "isOn")
             }
         }
     }
@@ -242,7 +242,7 @@ public struct Action: Codable, Equatable, Sendable {
         }
         if let button: String = try fields.optional("button") {
             guard Name(rawValue: button) != nil else { throw fields.invalid("not a button name", at: "button") }
-            guard !fields.contains(Key(stringValue: "toggle")), !fields.contains(Key(stringValue: "isOn")) else {
+            guard !fields.contains("toggle"), !fields.contains("isOn") else {
                 throw fields.invalid("an action is a button or a toggle with isOn")
             }
             input = .button(button)
@@ -253,10 +253,10 @@ public struct Action: Codable, Equatable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: Key.self)
-        try fields.encode(id, forKey: Key(stringValue: "id"))
+        try fields.encode(id, forKey: "id")
         switch target {
-        case let .activity(activity): try fields.encode(activity, forKey: Key(stringValue: "activity"))
-        case let .widget(widget): try fields.encode(widget, forKey: Key(stringValue: "widget"))
+        case let .activity(activity): try fields.encode(activity, forKey: "activity")
+        case let .widget(widget): try fields.encode(widget, forKey: "widget")
         }
         try input.encode(to: encoder)
     }
@@ -314,7 +314,7 @@ public struct NotificationSettings: Codable, Equatable, Sendable {
         let fields = try decoder.container(keyedBy: Key.self)
         authorization = try fields.required("authorization")
         alertStyle = try fields.required("alertStyle")
-        let failed = fields.contains(Key(stringValue: "registrationError"))
+        let failed = fields.contains("registrationError")
         if let token: PushToken = try fields.optional("token") {
             guard !failed else { throw fields.invalid("must be absent when the phone has a token", at: "registrationError") }
             registration = .registered(token)
@@ -327,15 +327,15 @@ public struct NotificationSettings: Codable, Equatable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: Key.self)
-        try fields.encode(authorization, forKey: Key(stringValue: "authorization"))
-        try fields.encode(alertStyle, forKey: Key(stringValue: "alertStyle"))
+        try fields.encode(authorization, forKey: "authorization")
+        try fields.encode(alertStyle, forKey: "alertStyle")
         switch registration {
         case .pending:
             break
         case let .registered(token):
-            try fields.encode(token, forKey: Key(stringValue: "token"))
+            try fields.encode(token, forKey: "token")
         case let .failed(error):
-            try fields.encode(error, forKey: Key(stringValue: "registrationError"))
+            try fields.encode(error, forKey: "registrationError")
         }
     }
 }
@@ -432,11 +432,11 @@ public struct NotificationReport: Codable, Equatable, Sendable {
         var fields = encoder.container(keyedBy: Key.self)
         switch style {
         case let .communication(avatar):
-            try fields.encode("communication", forKey: Key(stringValue: "style"))
-            try fields.encode(avatar, forKey: Key(stringValue: "avatar"))
+            try fields.encode("communication", forKey: "style")
+            try fields.encode(avatar, forKey: "avatar")
         case .plain:
-            try fields.encode("plain", forKey: Key(stringValue: "style"))
+            try fields.encode("plain", forKey: "style")
         }
-        try fields.encode(sound, forKey: Key(stringValue: "sound"))
+        try fields.encode(sound, forKey: "sound")
     }
 }

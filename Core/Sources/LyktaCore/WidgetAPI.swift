@@ -66,9 +66,9 @@ public struct WidgetSummary: Codable, Equatable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: Key.self)
-        try fields.encode(id, forKey: Key(stringValue: "id"))
-        try fields.encode(title, forKey: Key(stringValue: "title"))
-        try fields.encode(updatedAt.formatted(.iso8601), forKey: Key(stringValue: "updatedAt"))
+        try fields.encode(id, forKey: "id")
+        try fields.encode(title, forKey: "title")
+        try fields.encode(updatedAt.formatted(.iso8601), forKey: "updatedAt")
     }
 }
 
@@ -107,13 +107,13 @@ public struct WidgetSnapshot: Codable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: Key.self)
-        try fields.encode(id, forKey: Key(stringValue: "id"))
-        try fields.encode(title, forKey: Key(stringValue: "title"))
-        try fields.encode(revision, forKey: Key(stringValue: "revision"))
-        try fields.encodeIfPresent(staleAt?.formatted(.iso8601), forKey: Key(stringValue: "staleAt"))
+        try fields.encode(id, forKey: "id")
+        try fields.encode(title, forKey: "title")
+        try fields.encode(revision, forKey: "revision")
+        try fields.encodeIfPresent(staleAt?.formatted(.iso8601), forKey: "staleAt")
         switch content {
-        case let .layout(layout): try fields.encode(layout, forKey: Key(stringValue: "layout"))
-        case let .requires(version): try fields.encode(version, forKey: Key(stringValue: "requires"))
+        case let .layout(layout): try fields.encode(layout, forKey: "layout")
+        case let .requires(version): try fields.encode(version, forKey: "requires")
         }
     }
 }

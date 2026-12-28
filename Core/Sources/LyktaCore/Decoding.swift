@@ -54,12 +54,16 @@ extension Choice {
     }
 }
 
-struct Key: CodingKey {
+struct Key: CodingKey, ExpressibleByStringLiteral {
     let stringValue: String
     var intValue: Int? { nil }
 
     init(stringValue: String) {
         self.stringValue = stringValue
+    }
+
+    init(stringLiteral key: String) {
+        self.init(stringValue: key)
     }
 
     init?(intValue: Int) {

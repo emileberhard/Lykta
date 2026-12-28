@@ -119,8 +119,8 @@ public enum Modifier: Decodable, Equatable, Sendable {
             try fields.allowOnly(["curve", "duration", "delay", "value"])
             fields.recordKeys(in: "modifiers.animation")
             curve = try fields.optional("curve") ?? .default
-            duration = fields.contains(Key(stringValue: "duration")) ? try fields.number("duration", in: 0.05...2) : nil
-            delay = fields.contains(Key(stringValue: "delay")) ? try fields.number("delay", in: 0...1) : 0
+            duration = fields.contains("duration") ? try fields.number("duration", in: 0.05...2) : nil
+            delay = fields.contains("delay") ? try fields.number("delay", in: 0...1) : 0
             trigger = try fields.required("value")
         }
     }

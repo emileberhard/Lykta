@@ -77,7 +77,7 @@ private struct AvatarContent: Decodable {
     let node: Node
 
     init(from decoder: any Decoder) throws {
-        let sender = try decoder.container(keyedBy: Key.self).nestedContainer(keyedBy: Key.self, forKey: Key(stringValue: "sender"))
+        let sender = try decoder.container(keyedBy: Key.self).nestedContainer(keyedBy: Key.self, forKey: "sender")
         FeatureLog.record("notification.avatar.node", at: sender.codingPath + [Key(stringValue: "avatar")])
         node = try sender.required("avatar")
     }

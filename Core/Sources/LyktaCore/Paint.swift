@@ -20,7 +20,7 @@ public enum Paint: Decodable, Equatable, Sendable {
             return
         }
         let fields = try decoder.container(keyedBy: Key.self)
-        if fields.contains(Key(stringValue: "mesh")) {
+        if fields.contains("mesh") {
             try fields.allowOnly(["mesh"])
             fields.recordKeys(in: "paint")
             self = .mesh(try fields.required("mesh"))
