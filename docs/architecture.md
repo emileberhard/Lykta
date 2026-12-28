@@ -309,8 +309,9 @@ need a device API field, and the phone already observes the activity.
 Each card on the home screen has a header with the activity's title, status
 and last change, and a menu with Details, a sheet with its times and name, and
 End Activity. The logo above shrinks and drops its line of text while a card
-shows, so the cards start higher; `Model` reads ActivityKit before the first
-frame, so the logo does not change size on launch. The gateway returns the times in its answer to the device report
+shows, so the cards start higher. The home screen reads ActivityKit as it
+appears, so the logo does not change size on launch, and not in `Model.init`,
+which a tap's background launch would wait for. The gateway returns the times in its answer to the device report
 the app already sends, for the activities that report lists, so they cost no
 request of their own and reach only the phone that shows them: `startedAt`,
 `updatedAt`, which a start, an accepted change or a tap sets, and `endsAt`,

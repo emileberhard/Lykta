@@ -84,7 +84,6 @@ final class Model {
         tapObservation = NotificationCenter.default.addObserver(for: LinkTap.self) { [weak self] in
             self?.open($0)
         }
-        refreshActivities()
     }
 
     func start() {
@@ -651,7 +650,7 @@ final class Model {
         refreshActivities()
     }
 
-    private func refreshActivities() {
+    func refreshActivities() {
         activities = Activity<LyktaActivity>.activities.map {
             let id = $0.attributes.id
             return LiveActivity($0, times: times[id], isEnding: requestedEnds.contains(id))
