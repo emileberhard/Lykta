@@ -3,7 +3,7 @@
 Lykta shows server-defined native Live Activities, widgets and notifications
 on iPhone. Agents send JSON to a self-hosted gateway, which validates it and
 delivers it over APNs. Read the [architecture record](docs/architecture.md) before changing a
-boundary below. `CLAUDE.md` is a symlink to this file.
+boundary below.
 
 ## Ownership
 
